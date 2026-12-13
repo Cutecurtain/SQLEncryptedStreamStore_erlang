@@ -1,0 +1,86 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: All suites
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Dialect suites symlink the sibling fixtures. They are not in this
+      # repository. The link is ../SQLStreamStore_erlang from this root.
+      - name: Check out the sibling fixtures
+        run: |
+          git clone --depth 1 https://github.com/Cutecurtain/SQLStreamStore_erlang.git \
+            "$GITHUB_WORKSPACE/../SQLStreamStore_erlang"
+
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "29"
+          rebar3-version: "3.27.1"
+
+      - name: Install the C compiler and ODBC Driver 18
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential unixodbc unixodbc-dev curl
+          curl -fsSL -o /tmp/packages-microsoft-prod.deb \
+            https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb
+          sudo dpkg -i /tmp/packages-microsoft-prod.deb
+          sudo apt-get update
+          sudo ACCEPT_EULA=Y apt-get install -y msodbcsql18
+          # The Ubuntu OTP build from setup-beam ships the odbc application
+          # but not priv/bin/odbcserver. Connect then fails with
+          # port_program_executable_not_found, and every SQL Server case
+          # is skipped. Build the port program for this OTP and install it
+          # where odbc:connect/2 looks.
+          priv=$(erl -noshell -eval 'io:format("~s", [code:priv_dir(odbc)]), halt().')
+          mkdir -p "$priv/bin"
+          if [ ! -x "$priv/bin/odbcserver" ]; then
+            vsn=$(tr -d '[:space:]' < "$(find "$INSTALL_DIR_FOR_OTP" -name OTP_VERSION -print -quit)")
+            src=/tmp/otp-odbc
+            rm -rf "$src"
+            mkdir -p "$src"
+            curl -fsSL -o "$src/odbcserver.c" \
+              "https://raw.githubusercontent.com/erlang/otp/OTP-${vsn}/lib/odbc/c_src/odbcserver.c"
+            curl -fsSL -o "$src/odbcserver.h" \
+              "https://raw.githubusercontent.com/erlang/otp/OTP-${vsn}/lib/odbc/c_src/odbcserver.h"
+            ei=$(erl -noshell -eval 'io:format("~s", [code:lib_dir(erl_interface)]), halt().')
+            # Erlang listens on IPv6 loopback when that works. Without this
+            # define odbcserver only tries 127.0.0.1 and exits 12
+            # (EXIT_SOCKET_CONNECT) before it ever talks to SQL Server.
+            gcc -DUNIX -DHAVE_STRUCT_SOCKADDR_IN6_SIN6_ADDR -O2 \
+              -I"$src" -I"$ei/include" -L"$ei/lib" \
+              -o "$priv/bin/odbcserver" "$src/odbcserver.c" \
+              -lei -lodbc -lpthread
+          fi
+          erl -noshell -eval 'case os:find_executable("odbcserver", filename:join(code:priv_dir(odbc), "bin")) of false -> halt(1); Path -> io:format("~s~n", [Path]), halt(0) end.'
+
+      - name: Run the suites
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch --no-tags origin "${{ github.event.pull_request.base.sha }}"
+            base="${{ github.event.pull_request.base.sha }}"
+          else
+            base="${{ github.event.before }}"
+          fi
+          case "$base" in
+            ""|0000000000000000000000000000000000000000)
+              script/ci
+              ;;
+            *)
+              script/ci --version-diff "$base"
+              ;;
+          esac

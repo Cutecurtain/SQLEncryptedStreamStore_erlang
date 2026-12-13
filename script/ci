@@ -1,0 +1,229 @@
+#!/bin/sh
+# Run the suites. GitHub Actions calls this on a push or a pull request
+# to main.
+#
+# With no arguments, every suite runs. With --version-diff BASE, a diff
+# that only changes version strings runs the applications those strings
+# belong to. A sql_stream_store_crypto version runs every application.
+# Any other diff runs every suite.
+#
+# Do not run the test profile from the repository root. That lock would
+# pin every driver. Each application is tested from its own directory.
+#
+# Postgres, MySQL, and SQL Server need Docker. SQL Server also needs
+# ODBC Driver 18. The SQL Server container is started here first: its
+# own ready loop is 15 seconds, which is not enough for a cold image.
+# The suite removes that container when it finishes.
+set -eu
+root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+cd "$root"
+
+# Name, port, and password match sql_stream_store_mssql_container.
+warm_mssql() {
+    name=sql-stream-store-tests-mssql
+    status=$(docker inspect -f '{{.State.Status}}' "$name" 2>/dev/null || true)
+    if [ "$status" != "running" ]; then
+        docker rm -f "$name" >/dev/null 2>&1 || true
+        docker run -d --name "$name" \
+            -p 11433:1433 \
+            -e ACCEPT_EULA=Y \
+            -e 'SA_PASSWORD=E@syP@ssw0rd' \
+            mcr.microsoft.com/mssql/server:2017-latest
+    fi
+    i=0
+    while [ "$i" -lt 90 ]; do
+        if docker logs "$name" 2>&1 | grep -q 'SQL Server is now ready for client connections'; then
+            return 0
+        fi
+        i=$((i + 1))
+        sleep 2
+    done
+    docker logs "$name" >&2 || true
+    echo "SQL Server did not become ready" >&2
+    exit 1
+}
+
+# Checkouts stand in for sql_stream_store_crypto until it is on Hex.
+# A dialect test must not fetch the other dialects.
+prepare_app() {
+    app=$1
+    dir=$root/apps/$app
+    case "$app" in
+        sql_stream_store_crypto)
+            ;;
+        *)
+            mkdir -p "$dir/_checkouts"
+            ln -sfn ../../sql_stream_store_crypto "$dir/_checkouts/sql_stream_store_crypto"
+            ;;
+    esac
+}
+
+run_app() {
+    app=$1
+    prepare_app "$app"
+    ( cd "$root/apps/$app" && rebar3 ct )
+}
+
+run_all() {
+    rebar3 compile
+
+    run_app sql_stream_store_crypto
+    run_app sql_stream_store_crypto_sqlite
+
+    docker pull postgres:10.4-alpine
+    run_app sql_stream_store_crypto_postgres
+
+    docker pull mysql:5.6
+    run_app sql_stream_store_crypto_mysql
+
+    warm_mssql
+    run_app sql_stream_store_crypto_mssql
+}
+
+contains() {
+    case " $1 " in
+        *" $2 "*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+add_app() {
+    if ! contains "$selected" "$1"; then
+        selected="$selected $1"
+    fi
+}
+
+# A version-only diff changes quoted semver strings in version files and
+# nothing else. Prints "full" or a space-separated application list.
+classify() {
+    base=$1
+    head=$2
+    selected=""
+    file=""
+    # Read the diff without a pipeline so the loop can set variables.
+    diff_file=$(mktemp)
+    git diff -U0 --no-color "$base" "$head" > "$diff_file"
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+            "diff --git "*)
+                file=${line##* b/}
+                case "$file" in
+                    apps/*/src/*.app.src|apps/*/rebar.config|apps/*/README.md)
+                        ;;
+                    *)
+                        rm -f "$diff_file"
+                        echo full
+                        return 0
+                        ;;
+                esac
+                ;;
+            +++*|---*|@@*|index\ *|"diff --git "*)
+                ;;
+            [+-]*)
+                case "$line" in
+                    *'"'[0-9]*'.'[0-9]*'.'[0-9]*'"'*)
+                        app=${file#apps/}
+                        app=${app%%/*}
+                        add_app "$app"
+                        ;;
+                    *)
+                        rm -f "$diff_file"
+                        echo full
+                        return 0
+                        ;;
+                esac
+                ;;
+        esac
+    done < "$diff_file"
+    rm -f "$diff_file"
+    if [ -z "$selected" ]; then
+        echo full
+        return 0
+    fi
+    expand_selected
+    echo "$selected"
+}
+
+expand_selected() {
+    kept=""
+    if contains "$selected" sql_stream_store_crypto; then
+        for app in sql_stream_store_crypto_postgres sql_stream_store_crypto_mysql \
+            sql_stream_store_crypto_mssql sql_stream_store_crypto_sqlite; do
+            add_app "$app"
+        done
+    fi
+    for app in $selected; do
+        add_kept "$app"
+    done
+    selected=$kept
+}
+
+kept=""
+add_kept() {
+    if ! contains "$kept" "$1"; then
+        kept="$kept $1"
+    fi
+}
+
+run_selected() {
+    selected=$1
+    if contains "$selected" sql_stream_store_crypto_postgres; then
+        docker pull postgres:10.4-alpine
+    fi
+    if contains "$selected" sql_stream_store_crypto_mysql; then
+        docker pull mysql:5.6
+    fi
+    if contains "$selected" sql_stream_store_crypto_mssql; then
+        warm_mssql
+    fi
+    for app in $selected; do
+        echo "Running $app"
+        run_app "$app"
+    done
+}
+
+dry=0
+base=""
+head=HEAD
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --version-diff)
+            base=$2
+            shift 2
+            if [ "$#" -gt 0 ] && [ "${1#--}" = "$1" ]; then
+                head=$1
+                shift
+            fi
+            ;;
+        --dry-run)
+            dry=1
+            shift
+            ;;
+        *)
+            echo "usage: script/ci [--version-diff BASE [HEAD]] [--dry-run]" >&2
+            exit 2
+            ;;
+    esac
+done
+
+if [ -z "$base" ]; then
+    if [ "$dry" -eq 1 ]; then
+        echo full
+        exit 0
+    fi
+    run_all
+    exit 0
+fi
+
+plan=$(classify "$base" "$head")
+if [ "$dry" -eq 1 ]; then
+    echo "$plan"
+    exit 0
+fi
+if [ "$plan" = "full" ]; then
+    echo "Diff is not a version-only change. Running every suite."
+    run_all
+else
+    echo "Version-only change. Running:$plan"
+    run_selected "$plan"
+fi
