@@ -94,7 +94,7 @@ The store connection has foreign keys on, so its `DELETE FROM streams` removes a
 
 ## Integration test
 
-A temp file. No Docker. Use `/tmp/opencode` if the harness cares. Delete the file in `end_per_testcase`. The test profile depends on `sql_stream_store_sqlite` from Hex, and on nothing else from this library. This suite does not call a sibling fixture.
+A temp file. No Docker. Prefer `/tmp/opencode` when that directory can be created. Otherwise `TMPDIR`, then `/tmp`. Create the directory and the empty file before the store opens it. A missing parent is exit 14 (`SQLITE_CANTOPEN`), not `{error, enoent}`. Delete the file in `end_per_testcase`. The test profile depends on `sql_stream_store_sqlite` from Hex, and on nothing else from this library. This suite does not call a sibling fixture.
 
 Store `start/1` with that file. `create_schema_if_not_exists`. Adapter with `#{file => File}`.
 

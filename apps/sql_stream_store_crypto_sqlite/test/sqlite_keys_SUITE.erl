@@ -225,9 +225,44 @@ load_app(App) ->
             ok
     end.
 
+%% `/tmp/opencode` is the local harness directory. GitHub Actions does
+%% not have it. `esqlite3:open/1` exits 14 (`SQLITE_CANTOPEN`) when the
+%% parent is missing, so the empty file is created here.
 temp_path() ->
-    Name = "sqlite-keys-" ++ integer_to_list(erlang:unique_integer([positive])) ++ ".db",
-    filename:join("/tmp/opencode", Name).
+    Dir = temp_dir(),
+    ok = filelib:ensure_dir(filename:join(Dir, "keep")),
+    Path = filename:join(
+        Dir,
+        "sqlite-keys-" ++ integer_to_list(erlang:unique_integer([positive])) ++ ".db"
+    ),
+    {ok, Fd} = file:open(Path, [write, exclusive]),
+    ok = file:close(Fd),
+    Path.
+
+temp_dir() ->
+    case os:getenv("TMPDIR") of
+        false ->
+            preferred_dir();
+        "" ->
+            preferred_dir();
+        Dir ->
+            Dir
+    end.
+
+preferred_dir() ->
+    case file:make_dir("/tmp/opencode") of
+        ok ->
+            "/tmp/opencode";
+        {error, eexist} ->
+            case filelib:is_dir("/tmp/opencode") of
+                true ->
+                    "/tmp/opencode";
+                false ->
+                    "/tmp"
+            end;
+        {error, _} ->
+            "/tmp"
+    end.
 
 stop_store(undefined) ->
     ok;
