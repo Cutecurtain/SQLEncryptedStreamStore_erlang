@@ -10,5 +10,7 @@
         sql_stream_store_common
     ]},
     {env, []},
-    {modules, []}
+    {modules, []},
+    {licenses, ["MIT"]},
+    {links, [{"GitHub", "https://github.com/Cutecurtain/SQLEncryptedStreamStore_erlang"}]}
 ]}.
