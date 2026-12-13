@@ -60,6 +60,14 @@ Postgres, MySQL, and SQL Server need Docker. SQL Server also needs ODBC Driver 1
 
 Until `sql_stream_store_crypto` is on Hex, a dialect test needs a checkout. `script/ci` creates it. Fixture modules are not published. The suite symlinks the sibling fixture. Do not copy it. Do not modify `../SQLStreamStore_erlang`.
 
+The cross-store check is separate. It writes one stream through the wrapper on every store and compares the plaintext. It is not part of root `rebar3 ct`, because that lock would pin every driver.
+
+```
+mkdir -p identity_test/_checkouts
+ln -sfn ../../apps/sql_stream_store_crypto identity_test/_checkouts/sql_stream_store_crypto
+( cd identity_test && rebar3 ct )
+```
+
 # Publishing
 
 Publish from the application directory. `rebar3 hex publish --app` at this root uses the umbrella lock, and that lock would pin every driver. `sql_stream_store_crypto` goes first. The dialect packages depend on it.

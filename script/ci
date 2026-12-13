@@ -64,6 +64,13 @@ run_app() {
     ( cd "$root/apps/$app" && rebar3 ct )
 }
 
+run_identity() {
+    dir=$root/identity_test
+    mkdir -p "$dir/_checkouts"
+    ln -sfn ../../apps/sql_stream_store_crypto "$dir/_checkouts/sql_stream_store_crypto"
+    ( cd "$dir" && rebar3 ct )
+}
+
 run_all() {
     rebar3 compile
 
@@ -78,6 +85,9 @@ run_all() {
 
     warm_mssql
     run_app sql_stream_store_crypto_mssql
+
+    warm_mssql
+    run_identity
 }
 
 contains() {
