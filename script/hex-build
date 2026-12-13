@@ -1,0 +1,27 @@
+#!/bin/sh
+# Build one application's Hex package from its own directory.
+#
+# Do not run `rebar3 hex build --app` from the repository root.
+# That command reads the umbrella lock. A package must not depend on
+# more than one dialect, and must not pin every driver.
+#
+# Dialect packages can be built only after sql_stream_store_crypto is
+# on Hex, unless that application is a checkout in this directory.
+set -eu
+if [ "$#" -lt 1 ]; then
+    echo "usage: script/hex-build <app> [rebar3 hex build args...]" >&2
+    echo "example: script/hex-build sql_stream_store_crypto --unpack" >&2
+    exit 2
+fi
+app=$1
+shift
+root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+dir=$root/apps/$app
+if [ ! -f "$dir/rebar.config" ]; then
+    echo "no application at apps/$app" >&2
+    exit 2
+fi
+cd "$dir"
+# Package only. `rebar3 hex build` also builds docs, and edoc rejects
+# the markdown backticks in the module comments, so that command fails.
+exec rebar3 hex build package "$@"

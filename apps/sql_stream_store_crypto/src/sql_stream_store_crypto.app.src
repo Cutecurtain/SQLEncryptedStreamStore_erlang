@@ -1,0 +1,14 @@
+{application, sql_stream_store_crypto, [
+    {description, "Transparent AES-256-GCM encryption and crypto-shredding for sql_stream_store"},
+    {vsn, "1.0.0"},
+    {registered, []},
+    {mod, {sql_stream_store_crypto, []}},
+    {applications, [
+        kernel,
+        stdlib,
+        crypto,
+        sql_stream_store_common
+    ]},
+    {env, []},
+    {modules, []}
+]}.

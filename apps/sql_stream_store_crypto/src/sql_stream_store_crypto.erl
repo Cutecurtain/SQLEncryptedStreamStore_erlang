@@ -1,0 +1,44 @@
+%%%-------------------------------------------------------------------
+%% @doc Application API for the crypto wrapper.
+%%
+%% Start the store you already use, start a key adapter, then wrap.
+%% This module does not open a database. `ensure_schema/1` creates the
+%% key table only. It does not create `streams`.
+%% @end
+%%%-------------------------------------------------------------------
+
+-module(sql_stream_store_crypto).
+
+-export([
+    start/2,
+    stop/1,
+    start_link/2,
+    ensure_schema/1,
+    crypto_shred/2,
+    crypto_shred_internal/2
+]).
+
+-behaviour(application).
+
+start(_StartType, _StartArgs) ->
+    sql_stream_store_crypto_sup:start_link().
+
+stop(_State) ->
+    ok.
+
+-spec start_link(sql_stream_store:store(), map()) ->
+    {ok, sql_stream_store:store()} | {error, term()}.
+start_link(EventStore, Opts) ->
+    sql_stream_store_crypto_store:start_link(EventStore, Opts).
+
+-spec ensure_schema(sql_stream_store:store()) -> ok | {error, term()}.
+ensure_schema(Store) ->
+    sql_stream_store_crypto_store:ensure_schema(Store).
+
+-spec crypto_shred(sql_stream_store:store(), binary()) -> ok | {error, term()}.
+crypto_shred(Store, StreamId) ->
+    sql_stream_store_crypto_store:crypto_shred(Store, StreamId).
+
+-spec crypto_shred_internal(sql_stream_store:store(), integer()) -> ok | {error, term()}.
+crypto_shred_internal(Store, IdInternal) ->
+    sql_stream_store_crypto_store:crypto_shred_internal(Store, IdInternal).

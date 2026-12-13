@@ -1,0 +1,12 @@
+{application, sql_stream_store_crypto_mssql, [
+    {description, "SQL Server key adapter for sql_stream_store_crypto"},
+    {vsn, "1.0.0"},
+    {registered, []},
+    {applications, [
+        kernel,
+        stdlib,
+        sql_stream_store_crypto
+    ]},
+    {env, []},
+    {modules, []}
+]}.

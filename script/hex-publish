@@ -1,0 +1,28 @@
+#!/bin/sh
+# Publish one application to Hex from its own directory.
+#
+# Do not run `rebar3 hex publish` or `rebar3 hex publish --app` from
+# the repository root. That command reads the umbrella lock. A package
+# must not depend on more than one dialect, and must not pin every
+# driver.
+#
+# sql_stream_store_crypto has to be on Hex before the dialect packages.
+# They depend on it. There is no HAL crypto package.
+set -eu
+if [ "$#" -lt 1 ]; then
+    echo "usage: script/hex-publish <app> [rebar3 hex publish args...]" >&2
+    echo "example: script/hex-publish sql_stream_store_crypto" >&2
+    exit 2
+fi
+app=$1
+shift
+root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+dir=$root/apps/$app
+if [ ! -f "$dir/rebar.config" ]; then
+    echo "no application at apps/$app" >&2
+    exit 2
+fi
+cd "$dir"
+# Package only. `rebar3 hex publish` also builds docs, and edoc rejects
+# the markdown backticks in the module comments, so that command fails.
+exec rebar3 hex publish package "$@"
