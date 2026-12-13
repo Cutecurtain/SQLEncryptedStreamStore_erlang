@@ -19,9 +19,10 @@
 -export([
     suite/0,
     all/0,
+    init_per_suite/1,
+    end_per_suite/1,
     init_per_testcase/2,
     end_per_testcase/2,
-    end_per_suite/1,
     ensure_schema_twice/1,
     append_stores_envelope_not_plaintext/1,
     read_returns_original/1,
@@ -50,7 +51,13 @@ all() ->
         link_internal_ambiguous_stream
     ].
 
-%% init_per_suite runs in another process. A linked store dies with it.
+%% Common Test calls `init_per_suite/1` when `end_per_suite/1` is
+%% exported. A missing one is `undef`, and every case is skipped.
+%% That callback runs in another process. A linked store dies with it,
+%% so the store starts in `init_per_testcase`.
+init_per_suite(Config) ->
+    Config.
+
 init_per_testcase(_Name, Config) ->
     ct:timetrap({minutes, 10}),
     {ok, Fixture} = sql_stream_store_mssql_fixture:start(),

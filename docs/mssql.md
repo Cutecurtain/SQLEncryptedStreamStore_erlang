@@ -116,6 +116,8 @@ More than one `Streams` row for that `IdOriginal` is `{error, {ambiguous_stream,
 
 The test profile depends on `sql_stream_store_mssql` from Hex, and on nothing else from this library. The fixture and container are symlinks to the sibling. Do not copy them. If Docker or the ODBC driver is missing, stop and report that. Do not install a driver unless the user asks. Do not delete the suite.
 
+Export both `init_per_suite/1` and `end_per_suite/1`. Common Test calls the missing one and fails with `undef`. `init_per_suite` runs in another process, so a linked store dies with it. Start the store in `init_per_testcase`. `end_per_suite` removes the container.
+
 - `ensure_schema_twice`
 - `append_stores_envelope_not_plaintext`
 - `read_returns_original`
