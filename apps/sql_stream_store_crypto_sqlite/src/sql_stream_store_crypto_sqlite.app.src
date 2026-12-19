@@ -6,7 +6,6 @@
     {applications, [
         kernel,
         stdlib,
-        sql_stream_store_common,
         sql_stream_store_crypto
     ]},
     {env, []},

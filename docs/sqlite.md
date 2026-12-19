@@ -4,7 +4,7 @@ Shared design is [overview.md](overview.md). If this file disagrees with the ove
 
 ## Package
 
-`sql_stream_store_crypto_sqlite` depends on `sql_stream_store_crypto` and `sql_stream_store_common`. It does not depend on `esqlite` or the store application. A missing `esqlite` fails when this adapter is used, not when the common application compiles. Publish from `apps/sql_stream_store_crypto_sqlite`. Do not publish from the repository root.
+`sql_stream_store_crypto_sqlite` depends on `sql_stream_store_crypto`. It does not depend on `esqlite` or the store application. A missing `esqlite` fails when this adapter is used, not when the common application compiles. Publish from `apps/sql_stream_store_crypto_sqlite`. Do not publish from the repository root.
 
 ## What this module is
 
