@@ -8,8 +8,8 @@ The driver is OTP `odbc`. This application does not start it and does not depend
 
 ```erlang
 {deps, [
-    {sql_stream_store_mssql, "1.0.0"},
-    {sql_stream_store_crypto_mssql, "1.0.0"}
+    {sql_stream_store_mssql, "1.1.0"},
+    {sql_stream_store_crypto_mssql, "1.1.0"}
 ]}.
 ```
 

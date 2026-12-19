@@ -8,8 +8,8 @@ The adapter opens its own connection. It does not take the store's. Two processe
 
 ```erlang
 {deps, [
-    {sql_stream_store_sqlite, "1.0.0"},
-    {sql_stream_store_crypto_sqlite, "1.0.0"}
+    {sql_stream_store_sqlite, "1.1.0"},
+    {sql_stream_store_crypto_sqlite, "1.1.0"}
 ]}.
 ```
 

@@ -288,7 +288,11 @@ stop_store(_) ->
 stop_keys(undefined) ->
     ok;
 stop_keys({keys, _, #{pid := Pid}}) when is_pid(Pid) ->
-    stop_pid(Pid);
+    true = supervised(Pid),
+    ok = stop_pid(Pid),
+    ok = wait_forgotten(Pid, 50),
+    false = is_process_alive(Pid),
+    ok;
 stop_keys({keys, _, Pid}) when is_pid(Pid) ->
     stop_pid(Pid);
 stop_keys(_) ->
@@ -303,6 +307,21 @@ stop_pid(Pid) ->
             ok
     end,
     ok.
+
+supervised(Pid) ->
+    lists:any(fun({_, Child, _, _}) -> Child =:= Pid end,
+        supervisor:which_children(sql_stream_store_crypto_sqlite_pool)).
+
+wait_forgotten(_Pid, 0) ->
+    error(still_supervised);
+wait_forgotten(Pid, N) ->
+    case supervised(Pid) of
+        false ->
+            ok;
+        true ->
+            timer:sleep(10),
+            wait_forgotten(Pid, N - 1)
+    end.
 
 delete_file(undefined) ->
     ok;

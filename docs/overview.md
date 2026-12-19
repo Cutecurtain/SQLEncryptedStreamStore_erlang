@@ -16,7 +16,7 @@ Publish each application from its own directory. Do not publish from the reposit
 
 | Package | Depends on | Does not depend on |
 | --- | --- | --- |
-| `sql_stream_store_crypto` | `sql_stream_store_common` 1.0.0 | any driver, any store app, any dialect |
+| `sql_stream_store_crypto` | `sql_stream_store_common` 1.1.0 | any driver, any store app, any dialect |
 | `sql_stream_store_crypto_postgres` | `sql_stream_store_crypto` | `epgsql`, `sql_stream_store_postgres`, the other dialects |
 | `sql_stream_store_crypto_mysql` | `sql_stream_store_crypto` | `mysql`, the store app |
 | `sql_stream_store_crypto_sqlite` | `sql_stream_store_crypto` | `esqlite`, the store app |
@@ -26,8 +26,8 @@ A caller lists the store they already use and the matching crypto package:
 
 ```erlang
 {deps, [
-    {sql_stream_store_postgres, "1.0.0"},
-    {sql_stream_store_crypto_postgres, "1.0.0"}
+    {sql_stream_store_postgres, "1.1.0"},
+    {sql_stream_store_crypto_postgres, "1.1.0"}
 ]}.
 ```
 
@@ -48,7 +48,7 @@ A caller swaps the store handle and keeps calling `sql_stream_store:*`.
 
 `apps/sql_stream_store_crypto`:
 
-- `sql_stream_store_crypto` and the empty supervisor. Store and key-adapter processes are started by the caller.
+- `sql_stream_store_crypto` and its supervisor. The store pool owns `sql_stream_store_crypto_store`. The caller does not start that process with a bare `gen_server:start_link`.
 - `sql_stream_store_crypto_store`, the behaviour wrapper.
 - `sql_stream_store_crypto_encrypt`, AES-256-GCM and the envelope.
 - `sql_stream_store_crypto_keys`, the state machine and SQL loader, and `sql_stream_store_crypto_keys_memory`.
@@ -126,7 +126,7 @@ Options:
 | `encrypt_metadata` | `true` | Encrypt `json_metadata` on user messages |
 | `on_shredded` | `error` | `error` or `{redact, Binary}` for stream-scoped reads. Read-all and subscriptions always redact |
 | `redact_payload` | `<<"{\"shredded\":true}">>` | Placeholder |
-| `dispose_inner` | `true` | `dispose/1` disposes the event store. It does not stop the key adapter. The caller owns that process |
+| `dispose_inner` | `true` | `dispose/1` stops the crypto store and disposes the event store. It does not stop the key adapter. SQLite's pool owns that process |
 | `aad` | `true` | Bind GCM additional data to stream id, message id, and field name |
 
 Passthrough, no crypto: `delete_message`, `set_stream_metadata`, `get_stream_metadata`, `list_streams`, head position, head version. `delete_stream` is passed to the event store and the key row is deleted too, so a deleted stream does not leave a DEK. That is hygiene. Shred does not delete events.
@@ -234,11 +234,11 @@ Stream read: decrypt each message. `on_shredded = error` returns `{error, shredd
 
 Read-all: never fail the page because one stream was shredded. Redact that message.
 
-Replace `read_next` and `get_json_data` so they call the wrapper. If `json_data` is already a binary, decrypt it in place.
+Replace `read_next` and `get_json_data` with `{sql_stream_store_crypto_store, Function, Args}`. That function applies the inner tuple, then decrypts. A local fun does not survive a purge. If `json_data` is already a binary, decrypt it in place.
 
 `subscribe_to_stream` and `subscribe_to_all` call `sql_stream_store_subscription:start/2` with the wrapper handle. Start `sql_stream_store_notifier` on the wrapper. Do not call the inner `subscribe_to_*`. On `dispose/1`, dispose those subscriptions, stop the notifier, then dispose the event store if `dispose_inner` is true.
 
-The wrapper is a `gen_server` so dispose is visible to later calls. It calls the inner store through `sql_stream_store:*`, which is another process. It calls the key adapter through `sql_stream_store_crypto_keys`, which opens its own connection. Do not run key SQL on a connection the store process is using.
+The wrapper is a supervised `gen_server` so dispose is visible to later calls and a relup can suspend it. It calls the inner store through `sql_stream_store:*`, which is another process. It calls the key adapter through `sql_stream_store_crypto_keys`, which opens its own connection. Do not run key SQL on a connection the store process is using. Do not supervise the inner store, the subscription worker, or the notifier.
 
 ## Shred
 

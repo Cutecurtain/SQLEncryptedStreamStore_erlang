@@ -10,11 +10,11 @@ This comes in with whichever crypto package you depend on. You do not usually li
 
 ```erlang
 {deps, [
-    {sql_stream_store_crypto, "1.0.0"}
+    {sql_stream_store_crypto, "1.1.0"}
 ]}.
 ```
 
-That pulls `sql_stream_store_common` 1.0.0. It does not pull a driver, a store application, or a dialect package. The package is not on Hex yet. Until it is, depend on this repository.
+That pulls `sql_stream_store_common` 1.1.0. It does not pull a driver, a store application, or a dialect package. The package is not on Hex yet. Until it is, depend on this repository.
 
 ## Usage
 

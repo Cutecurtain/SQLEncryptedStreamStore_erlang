@@ -59,10 +59,27 @@ init_per_testcase(_Name, Config) ->
     start_case(Config, #{}).
 
 end_per_testcase(_Name, Config) ->
-    sql_stream_store:dispose(?config(store, Config)),
-    stop(?config(store, Config)),
+    Store = ?config(store, Config),
+    {store, sql_stream_store_crypto_store, Pid} = Store,
+    true = supervised(Pid),
+    Ref = monitor(process, Pid),
+    ok = sql_stream_store:dispose(Store),
+    ok = sql_stream_store:dispose(Store),
+    receive
+        {'DOWN', Ref, process, Pid, normal} ->
+            ok
+    after 5000 ->
+        ct:fail({not_stopped, Pid})
+    end,
+    false = is_process_alive(Pid),
+    false = supervised(Pid),
+    {error, disposed} = sql_stream_store:read_head_position(Store),
     stop(?config(inner, Config)),
     ok.
+
+supervised(Pid) ->
+    lists:any(fun({_, Child, _, _}) -> Child =:= Pid end,
+        supervisor:which_children(sql_stream_store_crypto_store_sup)).
 
 append_then_read_returns_plaintext(Config) ->
     Plain = marker(<<"append-read">>),
@@ -118,8 +135,10 @@ shred_stream_read_is_error(Config) ->
 shred_read_all_redacts_and_does_not_error(Config) ->
     append(Config, <<"s">>, <<"m1">>, <<"KeptType">>, marker(<<"all">>), undefined),
     ok = sql_stream_store_crypto:crypto_shred(?config(store, Config), <<"s">>),
-    {ok, #read_all_page{messages = [Message]}} =
+    {ok, #read_all_page{messages = [Message], read_next = Next}} =
         sql_stream_store:read_all_forwards(?config(store, Config), 0, 10, true),
+    {sql_stream_store_crypto_store, continue_read, _} = Next,
+    false = is_function(Next),
     <<"{\"shredded\":true}">> = Message#stream_message.json_data,
     <<"KeptType">> = Message#stream_message.type.
 
@@ -162,6 +181,8 @@ prefetch_false_get_json_data_decrypts(Config) ->
     {ok, #read_stream_page{messages = [Message]}} =
         sql_stream_store:read_stream_forwards(?config(store, Config), <<"s">>, 0, 10, false),
     undefined = Message#stream_message.json_data,
+    {sql_stream_store_crypto_store, decrypt_json, _} = Message#stream_message.get_json_data,
+    false = is_function(Message#stream_message.get_json_data),
     {ok, Plain} = sql_stream_store:get_json_data(Message).
 
 read_next_decrypts(Config) ->
@@ -172,7 +193,11 @@ read_next_decrypts(Config) ->
     {ok, Page} = sql_stream_store:read_stream_forwards(?config(store, Config), <<"s">>, 0, 1, true),
     [One] = Page#read_stream_page.messages,
     First = One#stream_message.json_data,
-    {ok, #read_stream_page{messages = [Two]}} = sql_stream_store:read_next(Page),
+    {sql_stream_store_crypto_store, continue_read, _} = Page#read_stream_page.read_next,
+    false = is_function(Page#read_stream_page.read_next),
+    {ok, #read_stream_page{messages = [Two], read_next = Next}} = sql_stream_store:read_next(Page),
+    {sql_stream_store_crypto_store, continue_read, _} = Next,
+    false = is_function(Next),
     Second = Two#stream_message.json_data.
 
 set_stream_metadata_body_is_not_an_envelope(Config) ->

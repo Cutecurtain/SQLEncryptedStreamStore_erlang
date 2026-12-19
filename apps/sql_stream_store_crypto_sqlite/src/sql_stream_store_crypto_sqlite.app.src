@@ -1,10 +1,12 @@
 {application, sql_stream_store_crypto_sqlite, [
     {description, "SQLite key adapter for sql_stream_store_crypto"},
-    {vsn, "1.0.0"},
+    {vsn, "1.1.0"},
     {registered, []},
+    {mod, {sql_stream_store_crypto_sqlite, []}},
     {applications, [
         kernel,
         stdlib,
+        sql_stream_store_common,
         sql_stream_store_crypto
     ]},
     {env, []},

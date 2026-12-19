@@ -6,8 +6,8 @@ Postgres key adapter. One module. SQL is `priv/stream_encryption_keys.sql`.
 
 ```erlang
 {deps, [
-    {sql_stream_store_postgres, "1.0.0"},
-    {sql_stream_store_crypto_postgres, "1.0.0"}
+    {sql_stream_store_postgres, "1.1.0"},
+    {sql_stream_store_crypto_postgres, "1.1.0"}
 ]}.
 ```
 
@@ -51,4 +51,4 @@ ok = sql_stream_store_crypto:ensure_schema(Store).
 
 Append, read, and shred go through `sql_stream_store` and `sql_stream_store_crypto`. See [sql_stream_store_crypto](../sql_stream_store_crypto/README.md).
 
-`ensure_schema/1` creates the key table. It does not create `streams`. The caller owns the key-adapter process. `dispose/1` on the wrapper does not stop it.
+`ensure_schema/1` creates the key table. It does not create `streams`. This adapter starts no process. `dispose/1` on the wrapper does not stop a key adapter.

@@ -26,10 +26,20 @@ start(_StartType, _StartArgs) ->
 stop(_State) ->
     ok.
 
+%% The pool owns the process. This returns the store handle.
 -spec start_link(sql_stream_store:store(), map()) ->
     {ok, sql_stream_store:store()} | {error, term()}.
 start_link(EventStore, Opts) ->
-    sql_stream_store_crypto_store:start_link(EventStore, Opts).
+    case sql_stream_store_lifecycle:start_linked(
+        sql_stream_store_crypto,
+        sql_stream_store_crypto_store_sup,
+        [EventStore, Opts]
+    ) of
+        {ok, Pid} ->
+            {ok, sql_stream_store:store(sql_stream_store_crypto_store, Pid)};
+        {error, _} = Error ->
+            Error
+    end.
 
 -spec ensure_schema(sql_stream_store:store()) -> ok | {error, term()}.
 ensure_schema(Store) ->

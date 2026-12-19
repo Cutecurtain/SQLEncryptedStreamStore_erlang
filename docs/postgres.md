@@ -8,8 +8,8 @@ Shared design is [overview.md](overview.md). If this file disagrees with the ove
 
 ```erlang
 {deps, [
-    {sql_stream_store_postgres, "1.0.0"},
-    {sql_stream_store_crypto_postgres, "1.0.0"}
+    {sql_stream_store_postgres, "1.1.0"},
+    {sql_stream_store_crypto_postgres, "1.1.0"}
 ]}.
 ```
 

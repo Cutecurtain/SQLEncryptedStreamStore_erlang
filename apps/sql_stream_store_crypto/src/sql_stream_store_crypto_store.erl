@@ -24,6 +24,9 @@
 
 -export([
     start_link/2,
+    disposed_table/0,
+    continue_read/3,
+    decrypt_json/4,
     ensure_schema/1,
     crypto_shred/2,
     crypto_shred_internal/2,
@@ -58,17 +61,16 @@
 -define(TIMEOUT, 30000).
 -define(NOTIFIER_INTERVAL, 1000).
 -define(REDACT, <<"{\"shredded\":true}">>).
+-define(DISPOSED, sql_stream_store_crypto_disposed).
 
--spec start_link(sql_stream_store:store(), map()) ->
-    {ok, sql_stream_store:store()} | {error, term()}.
+disposed_table() ->
+    ?DISPOSED.
+
+%% Supervisor child. The public handle is built by `sql_stream_store_crypto`.
+-spec start_link(sql_stream_store:store(), map()) -> {ok, pid()} | {error, term()}.
 start_link({store, Mod, _} = Inner, #{keys := {keys, KeyMod, _}} = Opts)
     when is_atom(Mod), is_atom(KeyMod) ->
-    case gen_server:start_link(?MODULE, Opts#{inner => Inner}, []) of
-        {ok, Pid} ->
-            {ok, sql_stream_store:store(?MODULE, Pid)};
-        {error, _} = Error ->
-            Error
-    end;
+    gen_server:start_link(?MODULE, Opts#{inner => Inner}, []);
 start_link(Store, Opts) ->
     {error, {bad_options, Store, Opts}}.
 
@@ -192,23 +194,12 @@ subscribe_to_all(Pid, After, Recv, Drop, CaughtUp, Prefetch) ->
 
 -spec dispose(pid()) -> ok.
 dispose(Pid) ->
-    case is_pid(Pid) andalso is_process_alive(Pid) of
-        true ->
-            try gen_server:call(Pid, dispose, ?TIMEOUT) of
-                ok ->
-                    ok
-            catch
-                exit:{noproc, _} ->
-                    ok
-            end;
-        false ->
-            ok
-    end.
+    sql_stream_store_lifecycle:dispose(?DISPOSED, Pid).
 
 call({store, ?MODULE, Pid}, Request) ->
     call(Pid, Request);
 call(Pid, Request) when is_pid(Pid) ->
-    gen_server:call(Pid, Request, ?TIMEOUT).
+    sql_stream_store_lifecycle:call(?DISPOSED, Pid, Request, ?TIMEOUT).
 
 init(Opts) ->
     {ok, #{
@@ -227,10 +218,12 @@ init(Opts) ->
 
 handle_call(Request, _From, #{disposed := true} = State) when Request =/= dispose ->
     {reply, {error, disposed}, State};
-handle_call(dispose, _From, #{disposed := true} = State) ->
-    {reply, ok, State};
 handle_call(dispose, _From, State) ->
-    {reply, ok, do_dispose(State)};
+    ok = sql_stream_store_lifecycle:mark(?DISPOSED, self()),
+    drop_subscriptions(State),
+    State1 = stop_notifier(State),
+    dispose_inner(State1),
+    {stop, normal, ok, State1#{disposed => true, subscriptions => []}};
 handle_call(Request, From, State) ->
     try dispatch(Request, From, State) of
         {Reply, State1} ->
@@ -433,17 +426,23 @@ decrypt_page(#read_all_page{messages = Messages, read_next = Next} = Page, Froze
             Error
     end.
 
-wrap_next(Fun, Frozen, Mode) when is_function(Fun, 0) ->
-    fun() ->
-        case Fun() of
-            {ok, Page} ->
-                decrypt_page(Page, Frozen, Mode);
-            Other ->
-                Other
-        end
-    end;
-wrap_next(Fun, _Frozen, _Mode) ->
-    Fun.
+%% `{Module, Function, Args}`. Not a local fun. Resolved when read.
+wrap_next(undefined, _Frozen, _Mode) ->
+    undefined;
+wrap_next({Module, Function, Args}, Frozen, Mode)
+    when is_atom(Module), is_atom(Function), is_list(Args) ->
+    {?MODULE, continue_read, [{Module, Function, Args}, Frozen, Mode]};
+wrap_next(Fun, _Frozen, _Mode) when is_function(Fun) ->
+    error({fun_continuation, read_next}).
+
+%% Applies the inner tuple, then decrypts. Called by `read_next/1`.
+continue_read({Module, Function, Args}, Frozen, Mode) ->
+    case apply(Module, Function, Args) of
+        {ok, Page} ->
+            decrypt_page(Page, Frozen, Mode);
+        Other ->
+            Other
+    end.
 
 decrypt_messages(Messages, Frozen, Mode) ->
     decrypt_messages(Messages, Frozen, Mode, []).
@@ -484,8 +483,9 @@ decrypt_user_message(Message, Frozen, Mode) ->
 
 resolve_data(#stream_message{json_data = Data}) when is_binary(Data) ->
     {ok, Data, inline};
-resolve_data(#stream_message{json_data = undefined, get_json_data = Fun}) when is_function(Fun, 0) ->
-    case Fun() of
+resolve_data(#stream_message{json_data = undefined, get_json_data = {Module, Function, Args}})
+    when is_atom(Module), is_atom(Function), is_list(Args) ->
+    case apply(Module, Function, Args) of
         {ok, Data} ->
             {ok, Data, lazy};
         {error, _} = Error ->
@@ -493,6 +493,8 @@ resolve_data(#stream_message{json_data = undefined, get_json_data = Fun}) when i
         Other ->
             {error, {unexpected_json, Other}}
     end;
+resolve_data(#stream_message{json_data = undefined, get_json_data = Fun}) when is_function(Fun) ->
+    {error, {fun_continuation, get_json_data}};
 resolve_data(#stream_message{json_data = Data}) ->
     {ok, Data, inline}.
 
@@ -561,16 +563,17 @@ apply_decrypt_failed(Message, Frozen, _Mode) ->
 finish(Message, inline, Data, Meta, _Frozen, _Mode) ->
     Message#stream_message{json_data = Data, json_metadata = Meta, get_json_data = undefined};
 finish(Message, lazy, _Data, Meta, Frozen, Mode) ->
-    InnerFun = Message#stream_message.get_json_data,
+    Inner = Message#stream_message.get_json_data,
     Message#stream_message{
         json_data = undefined,
         json_metadata = Meta,
-        get_json_data = fun() -> refetch(Message, InnerFun, Frozen, Mode) end
+        get_json_data = {?MODULE, decrypt_json, [message_key(Message), Inner, Frozen, Mode]}
     }.
 
-%% Re-reads the column. The DEK is not closed over.
-refetch(Message, InnerFun, Frozen, Mode) ->
-    case InnerFun() of
+%% Applies the inner tuple, then decrypts. Called by `get_json_data/1`.
+%% The DEK is not closed over.
+decrypt_json(Message, {Module, Function, Args}, Frozen, Mode) ->
+    case apply(Module, Function, Args) of
         {ok, Data} ->
             case decrypt_value(Message, <<"json_data">>, Data, Frozen) of
                 {ok, Plain} ->
@@ -590,6 +593,9 @@ refetch(Message, InnerFun, Frozen, Mode) ->
         Other ->
             Other
     end.
+
+message_key(#stream_message{stream_id = StreamId, message_id = MessageId}) ->
+    #stream_message{stream_id = StreamId, message_id = MessageId}.
 
 shredded_json(Frozen, stream) ->
     case maps:get(on_shredded, Frozen) of
@@ -683,12 +689,6 @@ start_subscription(Kind, Spec, State) ->
     Ref = monitor(process, Pid),
     Subs = [{Pid, Ref, Tab, Sub} | maps:get(subscriptions, State1)],
     {{ok, Sub}, State1#{subscriptions => Subs}}.
-
-do_dispose(State) ->
-    drop_subscriptions(State),
-    State1 = stop_notifier(State),
-    dispose_inner(State1),
-    State1#{disposed => true, subscriptions => []}.
 
 drop_subscriptions(#{subscriptions := Subs}) ->
     lists:foreach(fun({_Pid, _Ref, _Tab, Sub}) ->

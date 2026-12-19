@@ -19,11 +19,15 @@
 
 -module(sql_stream_store_crypto_sqlite).
 
+-behaviour(application).
 -behaviour(gen_server).
 -behaviour(sql_stream_store_crypto_keys).
 
 -export([
+    start/2,
+    stop/1,
     start_link/1,
+    start/1,
     exec/3,
     exec_script/2
 ]).
@@ -41,16 +45,34 @@
 %% Primary result code. Extended codes keep this in the low 8 bits.
 -define(SQLITE_CONSTRAINT, 19).
 
+start(_StartType, _StartArgs) ->
+    sql_stream_store_crypto_sqlite_sup:start_link().
+
+stop(_State) ->
+    ok.
+
+%% The pool owns the process. The map still carries `app` and `pid`.
 -spec start_link(#{file := binary() | string()}) ->
     {ok, {keys, module(), map()}} | {error, term()}.
-start_link(#{file := File}) when is_binary(File); is_list(File) ->
-    case gen_server:start_link(?MODULE, #{file => File}, []) of
+start_link(#{file := File} = Opts) when is_binary(File); is_list(File) ->
+    case sql_stream_store_lifecycle:start_linked(
+        ?MODULE,
+        sql_stream_store_crypto_sqlite_pool,
+        [Opts]
+    ) of
         {ok, Pid} ->
             {ok, {keys, ?MODULE, #{app => ?MODULE, pid => Pid}}};
         {error, _} = Error ->
             Error
     end;
 start_link(Opts) ->
+    {error, {bad_options, Opts}}.
+
+%% Supervisor child. Returns `{ok, Pid}`.
+-spec start(#{file := binary() | string()}) -> {ok, pid()} | {error, term()}.
+start(#{file := File}) when is_binary(File); is_list(File) ->
+    gen_server:start_link(?MODULE, #{file => File}, []);
+start(Opts) ->
     {error, {bad_options, Opts}}.
 
 -spec exec(map() | pid(), binary(), [sql_stream_store_crypto_keys:param()]) ->

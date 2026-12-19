@@ -74,6 +74,10 @@
 
 -define(ALG, <<"AES-256-GCM">>).
 -define(SCHEMA_RE, <<"^[A-Za-z_][A-Za-z0-9_]*$">>).
+%% In the persistent_term key. A later patch that changes
+%% priv/stream_encryption_keys.sql or this parser bumps this literal
+%% so the old term misses. Do not clear the term from code_change.
+-define(SQL_CACHE_GENERATION, 1).
 
 -spec ensure_schema(keys()) -> ok | {error, {schema, term()}}.
 ensure_schema({keys, sql_stream_store_crypto_keys_memory, Tab}) ->
@@ -247,7 +251,7 @@ schema_of(_State) ->
     undefined.
 
 load_app(App, Schema) ->
-    Key = {?MODULE, App, Schema},
+    Key = {?MODULE, ?SQL_CACHE_GENERATION, App, Schema},
     case persistent_term:get(Key, undefined) of
         undefined ->
             case read_app(App, Schema) of

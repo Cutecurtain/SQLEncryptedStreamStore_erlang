@@ -1,10 +1,10 @@
 {"1.2.0",
 [{<<"sql_stream_store_common">>,
-  {pkg,<<"sql_stream_store_common">>,<<"1.0.0">>},
+  {pkg,<<"sql_stream_store_common">>,<<"1.1.0">>},
   0}]}.
 [
 {pkg_hash,[
- {<<"sql_stream_store_common">>, <<"D7646CC7D5EA6CB04101933BF1BC55A3613188DFE1455B6BD925DD6FF6B1232B">>}]},
+ {<<"sql_stream_store_common">>, <<"20859F3456E9ABAF2522679407300EB91A27C0C8C983119704302603D4B5DC41">>}]},
 {pkg_hash_ext,[
- {<<"sql_stream_store_common">>, <<"B681F6841210D55EB08C4A6BAD01DBC338F370F575A1E46C6C178466B804D447">>}]}
+ {<<"sql_stream_store_common">>, <<"90A8F498776192E81C4DAA815958680C96D651C82DB74D7C41943FC4ED477430">>}]}
 ].

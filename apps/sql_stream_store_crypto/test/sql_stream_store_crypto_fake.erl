@@ -14,6 +14,9 @@
 -export([
     start/0,
     tamper_json_data/4,
+    fetch_json/3,
+    not_found_next/3,
+    list_again/0,
     append_to_stream/4,
     delete_stream/3,
     delete_message/3,
@@ -288,8 +291,11 @@ not_found_page(StreamId, From, Direction) ->
         direction = Direction,
         is_end = true,
         messages = [],
-        read_next = fun() -> {ok, not_found_page(StreamId, From, Direction)} end
+        read_next = {?MODULE, not_found_next, [StreamId, From, Direction]}
     }.
+
+not_found_next(StreamId, From, Direction) ->
+    {ok, not_found_page(StreamId, From, Direction)}.
 
 read_all(State, Direction, From, Max, Prefetch) ->
     All = lists:sort(fun by_position/2, lists:flatten(maps:values(maps:get(streams, State)))),
@@ -346,40 +352,21 @@ present(_Pid, _StreamId, Message, true) ->
 present(Pid, StreamId, #stream_message{message_id = MessageId} = Message, false) ->
     Message#stream_message{
         json_data = undefined,
-        get_json_data = fun() ->
-            gen_server:call(Pid, {get_json_data, StreamId, MessageId}, ?TIMEOUT)
-        end
+        get_json_data = {?MODULE, fetch_json, [Pid, StreamId, MessageId]}
     }.
 
+fetch_json(Pid, StreamId, MessageId) ->
+    gen_server:call(Pid, {get_json_data, StreamId, MessageId}, ?TIMEOUT).
+
 stream_next(Pid, StreamId, Next, Max, Prefetch, forward) ->
-    fun() ->
-        sql_stream_store:read_stream_forwards(
-            sql_stream_store:store(?MODULE, Pid),
-            StreamId,
-            Next,
-            Max,
-            Prefetch
-        )
-    end;
+    {?MODULE, read_stream_forwards, [Pid, StreamId, Next, Max, Prefetch]};
 stream_next(Pid, StreamId, Next, Max, Prefetch, backward) ->
-    fun() ->
-        sql_stream_store:read_stream_backwards(
-            sql_stream_store:store(?MODULE, Pid),
-            StreamId,
-            Next,
-            Max,
-            Prefetch
-        )
-    end.
+    {?MODULE, read_stream_backwards, [Pid, StreamId, Next, Max, Prefetch]}.
 
 all_next(Pid, Next, Max, Prefetch, forward) ->
-    fun() ->
-        sql_stream_store:read_all_forwards(sql_stream_store:store(?MODULE, Pid), Next, Max, Prefetch)
-    end;
+    {?MODULE, read_all_forwards, [Pid, Next, Max, Prefetch]};
 all_next(Pid, Next, Max, Prefetch, backward) ->
-    fun() ->
-        sql_stream_store:read_all_backwards(sql_stream_store:store(?MODULE, Pid), Next, Max, Prefetch)
-    end.
+    {?MODULE, read_all_backwards, [Pid, Next, Max, Prefetch]}.
 
 by_position(#stream_message{position = A}, #stream_message{position = B}) ->
     A =< B.
@@ -450,14 +437,17 @@ list_page(State, Max) ->
     #list_streams_page{
         stream_ids = lists:sublist(Ids, Max),
         continuation_token = undefined,
-        next = fun() -> {ok, empty_list_page()} end
+        next = {?MODULE, list_again, []}
     }.
+
+list_again() ->
+    {ok, empty_list_page()}.
 
 empty_list_page() ->
     #list_streams_page{
         stream_ids = [],
         continuation_token = undefined,
-        next = fun() -> {ok, empty_list_page()} end
+        next = {?MODULE, list_again, []}
     }.
 
 is_system_stream(<<"$deleted">>) ->

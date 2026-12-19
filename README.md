@@ -44,7 +44,7 @@ There is no `sql_stream_store_crypto_hal` package. HAL and HTTP use the dialect 
 
 `ON DELETE CASCADE` removes a linked key when the store deletes the stream row. The wrapper still deletes by `id_original` on `delete_stream`, so a key that was never linked does not survive.
 
-The caller owns the key-adapter process. `dispose/1` on the wrapper disposes the event store when `dispose_inner` is true. It does not stop the key adapter.
+The application supervisor owns the crypto store. SQLite's supervisor owns the key-adapter process. `dispose/1` stops the store and, when `dispose_inner` is true, disposes the event store. It does not stop the key adapter. Postgres, MySQL, and MSSQL key adapters start no process.
 
 # Building
 

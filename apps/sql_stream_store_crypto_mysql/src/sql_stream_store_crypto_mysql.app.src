@@ -1,6 +1,6 @@
 {application, sql_stream_store_crypto_mysql, [
     {description, "MySQL key adapter for sql_stream_store_crypto"},
-    {vsn, "1.0.0"},
+    {vsn, "1.1.0"},
     {registered, []},
     {applications, [
         kernel,

@@ -8,8 +8,8 @@ Tested against MySQL 5.6, which is what [SQL Stream Store](https://github.com/Cu
 
 ```erlang
 {deps, [
-    {sql_stream_store_mysql, "1.0.0"},
-    {sql_stream_store_crypto_mysql, "1.0.0"}
+    {sql_stream_store_mysql, "1.1.0"},
+    {sql_stream_store_crypto_mysql, "1.1.0"}
 ]}.
 ```
 
