@@ -1,6 +1,6 @@
 {application, sql_stream_store_crypto, [
     {description, "Transparent AES-256-GCM encryption and crypto-shredding for sql_stream_store"},
-    {vsn, "2.1.0"},
+    {vsn, "2.1.1"},
     {registered, []},
     {mod, {sql_stream_store_crypto, []}},
     {applications, [

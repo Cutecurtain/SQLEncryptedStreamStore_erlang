@@ -24,7 +24,9 @@ ok = sql_stream_store_crypto:crypto_shred(Store, StreamId).
 
 `crypto_shred_internal/2` stays. The store handle stays `{store, sql_stream_store_crypto_store, Pid}`. Append still creates the DEK on first write. `sql_stream_store:*` is unchanged. Payload envelope detection, AAD, `$stream-metadata`, and the shred read policy are unchanged.
 
-2.0.0 requires `key_provider`. A start without it returns `{error, key_provider_required}`. New stream keys are never stored in plaintext. A 1.1.0 caller must pass a provider and must migrate existing plaintext rows. See the migration guide below and [CHANGELOG.md](../CHANGELOG.md).
+2.x requires `key_provider`. A start without it returns `{error, key_provider_required}`. New stream keys are never stored in plaintext. The upgrade from 1.1.0 to 2.x is a major upgrade. No 2.x package is on Hex yet. A 1.1.0 caller must pass a provider and must migrate existing plaintext rows. See the migration guide below and [CHANGELOG.md](../CHANGELOG.md).
+
+Only `$kek:`, `$bind:`, and `$strict` are reserved. A stream id such as `$foo` stays a normal stream.
 
 ## Key hierarchy
 
@@ -67,6 +69,8 @@ Local provider, for development and for a process that is given the master key b
 ```
 
 A KMS adapter is a later module that implements the same behaviour. This release does not add a cloud SDK.
+
+`sql_stream_store_crypto_local_key:start_link/1` starts a process and links it to the caller. The caller owns that process. The crypto application supervisor does not. Monitor the pid if the caller must notice that the provider died. `stop/1` stops it. A bad start returns `{error, bad_options}` and does not include the key bytes.
 
 `start_link/2` option `key_provider` is `{provider, Module, State}`. Omitted means no wrap.
 
@@ -175,7 +179,9 @@ ok = sql_stream_store_crypto:crypto_shred_group(Store, GroupId).
 
 ## Migration steps
 
-1. Move every reader to 2.0.0 before any 2.0.0 writer appends. A 1.1.0 reader that sees `wrapped = true` returns `{error, unsupported_algorithm}`.
+The upgrade from 1.1.0 to 2.x is major. No 2.x package is on Hex yet.
+
+1. Move every reader to 2.1.1 before any 2.1.1 writer appends. A 1.1.0 reader that sees `wrapped = true` returns `{error, unsupported_algorithm}`.
 2. Start each wrapper with `key_provider`. New streams are wrapped. Old `wrapped = false` rows still decrypt.
 3. Call `migrate_keys/1` until no plaintext stream key remains. After that, a database or backup without the master key cannot decrypt.
 4. Optional: `bind_stream` / `group_for`, then `migrate_keys` again so existing DEKs sit under the group.
@@ -208,7 +214,7 @@ A backup that still contains the shredded row, or the group row, undoes shred on
 
 ## Hot upgrade
 
-1.1.0 is the boot version and has no `.appup`. 2.1.0 ships `.appup` from 2.0.0 and from 1.1.0. 2.0.0 must not be used. 1.2.0 was not published.
+1.1.0 is the boot version and has no `.appup`. 2.1.1 ships `.appup` from 2.0.0 and from 1.1.0. 2.0.0 must not be used. 1.2.0 was not published.
 
 Store process state gains `key_provider`, `group_for`, and an ETS table for explicit binds. `code_change/3` fills defaults: no provider, no `group_for`, new bind table. That is `{update, sql_stream_store_crypto_store, {advanced, []}}`.
 
@@ -256,7 +262,7 @@ Forget stays `crypto_shred/2`. Edge shred and central shred stay two calls. `cus
 ## Decisions Aron has made
 
 - A key provider is required. New stream keys are never stored in plaintext.
-- The crypto packages are 2.1.0. 2.0.0 must not be used.
+- The crypto packages are 2.1.1. 2.0.0 must not be used.
 
 ## Still open for the product
 
@@ -267,4 +273,4 @@ Forget stays `crypto_shred/2`. Edge shred and central shred stay two calls. `cus
 
 ## Version
 
-**2.1.0** for `sql_stream_store_crypto` and each dialect package in this repository. Appup from 2.0.0 and from 1.1.0 is included. 2.0.0 must not be used.
+**2.1.1** for `sql_stream_store_crypto` and each dialect package in this repository. Appup from 2.1.0, from 2.0.0, and from 1.1.0 is included. 2.0.0 must not be used. The upgrade from 1.1.0 to 2.x is major, and no 2.x package is on Hex yet.
