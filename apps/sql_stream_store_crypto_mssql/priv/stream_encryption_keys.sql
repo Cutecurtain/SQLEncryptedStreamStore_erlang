@@ -64,3 +64,15 @@ DELETE FROM dbo.StreamEncryptionKeys WHERE IdOriginal = ?;
 
 -- op: delete_internal
 DELETE FROM dbo.StreamEncryptionKeys WHERE StreamIdInternal = ?;
+
+-- op: update_key
+-- Placeholders follow statement order: key, algorithm, wrapped, id.
+UPDATE dbo.StreamEncryptionKeys
+SET KeyMaterial = CONVERT(VARBINARY(1024), ?, 2),
+    Algorithm = ?,
+    Wrapped = ?
+WHERE IdOriginal = ?;
+
+-- op: list_keys
+SELECT IdOriginal, KeyMaterial, Algorithm, Wrapped
+FROM dbo.StreamEncryptionKeys;

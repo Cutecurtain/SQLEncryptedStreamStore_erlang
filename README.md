@@ -105,19 +105,7 @@ A state change is `{update, Mod, {advanced, Extra}}` and a real `code_change/3`.
 
 A crypto appup cannot name a SQLStreamStore module. If `sql_stream_store_common` changes, suspend these callbacks in the same relup before those modules load, or the purge kills a process that is inside them.
 
-```erlang
-%% src/sql_stream_store_crypto.appup
-{"1.2.0",
- [{"1.1.0", [
-     {update, sql_stream_store_crypto_store},
-     {load_module, sql_stream_store_crypto_keys}
- ]}],
- [{"1.1.0", [
-     {update, sql_stream_store_crypto_store},
-     {load_module, sql_stream_store_crypto_keys}
- ]}]
-}.
-```
+1.2.0 changes store state. The store callback is `{update, sql_stream_store_crypto_store, {advanced, []}}` and `code_change/3` fills `key_provider`, `group_for`, and `binds`. The shipped file is `apps/sql_stream_store_crypto/src/sql_stream_store_crypto.appup`. Wrap format and migration are [docs/envelope-encryption.md](docs/envelope-encryption.md). SQLStreamStore SQL is not edited.
 
 ```erlang
 %% src/sql_stream_store_crypto_sqlite.appup

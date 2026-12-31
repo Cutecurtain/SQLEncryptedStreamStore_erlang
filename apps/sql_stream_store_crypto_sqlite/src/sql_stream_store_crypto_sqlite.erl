@@ -327,7 +327,8 @@ normalize_rows(Sql, Rows) ->
 select_key(Sql) ->
     query_statement(Sql) andalso
         binary:match(Sql, <<"key_material">>) =/= nomatch andalso
-        binary:match(Sql, <<"wrapped">>) =/= nomatch.
+        binary:match(Sql, <<"wrapped">>) =/= nomatch andalso
+        binary:match(Sql, <<"SELECT id_original">>) =:= nomatch.
 
 normalize_key_row([Key, Alg, Wrapped]) ->
     [cell(Key), cell(Alg), wrapped_bool(Wrapped)];

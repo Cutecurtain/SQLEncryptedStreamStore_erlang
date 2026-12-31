@@ -8,7 +8,7 @@ Postgres is [postgres.md](postgres.md). MySQL is [mysql.md](mysql.md). SQL Serve
 
 The sibling library lives at `../SQLStreamStore_erlang`. Do not modify it. OTP 27+ is the floor. Use OTP `json` and OTP `crypto`. Do not add jsx, jiffy, thoas, or a crypto NIF in v1.
 
-This file is the contract. If a dialect file disagrees with it, this file wins.
+This file is the contract. If a dialect file disagrees with it, this file wins. Envelope wrap, group keys, migration, and rotation are [envelope-encryption.md](envelope-encryption.md). Those features use this library's own key table. They do not change SQLStreamStore SQL.
 
 ## Packages
 
@@ -27,7 +27,7 @@ A caller lists the store they already use and the matching crypto package:
 ```erlang
 {deps, [
     {sql_stream_store_postgres, "1.1.0"},
-    {sql_stream_store_crypto_postgres, "1.1.0"}
+    {sql_stream_store_crypto_postgres, "1.2.0"}
 ]}.
 ```
 
@@ -89,7 +89,7 @@ A dialect module does not encrypt, does not touch `#stream_message{}`, and does 
 
 ## Public API
 
-The wrapper API does not change:
+The 1.1.0 wrapper calls keep their meaning:
 
 ```erlang
 {ok, Store} = sql_stream_store_crypto:start_link(EventStore, #{keys => Keys}),
@@ -97,6 +97,8 @@ ok = sql_stream_store_crypto:ensure_schema(Store),
 ok = sql_stream_store_crypto:crypto_shred(Store, StreamId).
 ok = sql_stream_store_crypto:crypto_shred_internal(Store, IdInternal).
 ```
+
+1.2.0 adds optional wrap. Pass `key_provider` to store wrapped keys. Without it, new keys stay 32 raw bytes and `wrapped = false`, so a 1.1.0 caller keeps working. `bind_stream/3`, `ensure_group/2`, `crypto_shred_group/2`, `migrate_keys/1`, and `rotate_keys/1` are additive. A group is never inferred from the stream id.
 
 `EventStore` is any `{store, Module, State}`. The wrapper handle is `{store, sql_stream_store_crypto_store, Pid}`. `Keys` is `{keys, AdapterModule, State}`. `start_link/1` on an adapter still returns `{ok, {keys, Module, State}}`. Swapping Postgres for MySQL is swapping the adapter package. The wrapper module does not change.
 
@@ -157,6 +159,8 @@ Operations the common loader pulls out of `stream_encryption_keys.sql`, split on
 | `link_internal` | id_original | `{ok, N}` updated, from `exec`'s row count if the driver gives one. `0` is `ok` |
 | `delete_original` | id_original | `ok` when no row matched |
 | `delete_internal` | stream_id_internal | `ok` when no row matched |
+| `update_key` | key_material, algorithm, wrapped 0 or 1, id_original | `ok` |
+| `list_keys` | none | rows of `[id_original, key_material, algorithm, wrapped]` |
 
 Column order of `select_key` is fixed: `key_material`, `algorithm`, `wrapped`. The common module zips it. Adapters do not name columns.
 
@@ -164,9 +168,11 @@ The state machine, in the common module:
 
 1. `crypto:strong_rand_bytes(32)`.
 2. `insert_key`. On `duplicate`, `select_key` and use that row. On a returned row, use it. Two racers then share one DEK.
-3. If `wrapped` is true, or `algorithm` is not `<<"AES-256-GCM">>`, `{error, unsupported_algorithm}`. Do not use the blob as an AES key.
-4. The wrapper encrypts with that DEK and appends.
-5. After `{ok, AppendResult}`, `link_internal`. Failure to link does not fail the append. Reads and shred use `id_original`.
+3. If `algorithm` is not `<<"AES-256-GCM">>`, `{error, unsupported_algorithm}`.
+4. If `wrapped` is false and `key_material` is 32 bytes, that is the DEK. A 1.1.0 row stays readable.
+5. If the row is wrapped, unwrap it with the configured provider. A missing provider is `{error, key_provider_required}`. A wrap that names a group loads the `$kek:` row. A missing group row is `shredded`. Do not use the blob as an AES key.
+6. The wrapper encrypts with that DEK and appends.
+7. After `{ok, AppendResult}`, `link_internal`. Failure to link does not fail the append. Reads and shred use `id_original`.
 
 `select_key` with no row is the atom `shredded`, returned by the common module, not by the adapter. The adapter returns `{ok, []}`. The wrapper decides the read policy. The adapter does not know what an envelope is.
 
@@ -287,7 +293,7 @@ Full-payload JSON envelope, not field-level encryption:
 - Encrypting `MetaJson`.
 - Blocking append after shred.
 - A DEK cache.
-- A KEM wrap, a NIF, or a KMS.
+- A KEM wrap, a NIF, or a cloud KMS adapter. The local key provider and the wrap behaviour are in 1.2.0.
 - A HAL route, or a `sql_stream_store_crypto_hal` application.
 - Rewriting historical plaintext. It passes through.
 - A package that depends on every dialect.

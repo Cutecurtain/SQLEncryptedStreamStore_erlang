@@ -30,6 +30,11 @@
     ensure_schema/1,
     crypto_shred/2,
     crypto_shred_internal/2,
+    bind_stream/3,
+    ensure_group/2,
+    crypto_shred_group/2,
+    migrate_keys/1,
+    rotate_keys/1,
     append_to_stream/4,
     delete_stream/3,
     delete_message/3,
@@ -85,6 +90,26 @@ crypto_shred(Store, StreamId) when is_binary(StreamId) ->
 -spec crypto_shred_internal(sql_stream_store:store(), integer()) -> ok | {error, term()}.
 crypto_shred_internal(Store, IdInternal) when is_integer(IdInternal) ->
     call(Store, {crypto_shred_internal, IdInternal}).
+
+-spec bind_stream(sql_stream_store:store(), binary(), binary()) -> ok | {error, term()}.
+bind_stream(Store, StreamId, GroupId) when is_binary(StreamId), is_binary(GroupId) ->
+    call(Store, {bind_stream, StreamId, GroupId}).
+
+-spec ensure_group(sql_stream_store:store(), binary()) -> ok | {error, term()}.
+ensure_group(Store, GroupId) when is_binary(GroupId) ->
+    call(Store, {ensure_group, GroupId}).
+
+-spec crypto_shred_group(sql_stream_store:store(), binary()) -> ok | {error, term()}.
+crypto_shred_group(Store, GroupId) when is_binary(GroupId) ->
+    call(Store, {crypto_shred_group, GroupId}).
+
+-spec migrate_keys(sql_stream_store:store()) -> {ok, map()} | {error, term()}.
+migrate_keys(Store) ->
+    call(Store, migrate_keys).
+
+-spec rotate_keys(sql_stream_store:store()) -> {ok, map()} | {error, term()}.
+rotate_keys(Store) ->
+    call(Store, rotate_keys).
 
 -spec append_to_stream(pid(), binary(), integer(), [#new_stream_message{}]) ->
     {ok, #append_result{}} | {error, term()}.
@@ -210,6 +235,9 @@ init(Opts) ->
         redact_payload => redact_payload(Opts),
         dispose_inner => flag(Opts, dispose_inner, true),
         aad => flag(Opts, aad, true),
+        key_provider => provider_opt(Opts),
+        group_for => group_fun(Opts),
+        binds => #{},
         disposed => false,
         subscriptions => [],
         notifier => undefined,
@@ -259,7 +287,7 @@ terminate(_Reason, State) ->
     ok.
 
 code_change(_Old, State, _Extra) ->
-    {ok, State}.
+    {ok, upgrade_state(State)}.
 
 dispatch(ensure_schema, _From, State) ->
     {sql_stream_store_crypto_keys:ensure_schema(maps:get(keys, State)), State};
@@ -267,6 +295,17 @@ dispatch({crypto_shred, StreamId}, _From, State) ->
     {sql_stream_store_crypto_keys:delete_original(maps:get(keys, State), StreamId), State};
 dispatch({crypto_shred_internal, IdInternal}, _From, State) ->
     {sql_stream_store_crypto_keys:delete_internal(maps:get(keys, State), IdInternal), State};
+dispatch({bind_stream, StreamId, GroupId}, _From, State) ->
+    do_bind(State, StreamId, GroupId);
+dispatch({ensure_group, GroupId}, _From, State) ->
+    {sql_stream_store_crypto_keys:ensure_group(maps:get(keys, State), GroupId, ctx(State, undefined)), State};
+dispatch({crypto_shred_group, GroupId}, _From, State) ->
+    {sql_stream_store_crypto_keys:shred_group(maps:get(keys, State), GroupId), State};
+dispatch(migrate_keys, _From, State) ->
+    Fun = fun(StreamId) -> group_of(State, StreamId) end,
+    {sql_stream_store_crypto_keys:migrate_keys(maps:get(keys, State), ctx(State, undefined), Fun), State};
+dispatch(rotate_keys, _From, State) ->
+    {sql_stream_store_crypto_keys:rotate_keys(maps:get(keys, State), ctx(State, undefined)), State};
 dispatch({append_to_stream, StreamId, Expected, Messages}, _From, State) ->
     {do_append(State, StreamId, Expected, Messages), State};
 dispatch({delete_stream, StreamId, Expected}, _From, State) ->
@@ -323,7 +362,11 @@ prepare(StreamId, Messages, State) ->
         false ->
             {ok, Messages, false};
         true ->
-            case sql_stream_store_crypto_keys:get_or_create(maps:get(keys, State), StreamId) of
+            case sql_stream_store_crypto_keys:get_or_create(
+                maps:get(keys, State),
+                StreamId,
+                ctx(State, StreamId)
+            ) of
                 {ok, Dek} ->
                     encrypt_all(Dek, StreamId, Messages, State, []);
                 {error, _} = Error ->
@@ -511,7 +554,11 @@ decrypt_value(_Message, _Field, Data, _Frozen) ->
     {ok, Data}.
 
 open_envelope(#stream_message{stream_id = StreamId, message_id = MessageId}, Field, Data, Frozen) ->
-    case sql_stream_store_crypto_keys:read_key(maps:get(keys, Frozen), StreamId) of
+    case sql_stream_store_crypto_keys:read_key(
+        maps:get(keys, Frozen),
+        StreamId,
+        ctx(Frozen, StreamId)
+    ) of
         shredded ->
             {error, shredded};
         {ok, #{key_material := Key}} ->
@@ -664,7 +711,7 @@ aad(#{aad := true}, StreamId, MessageId, Field) ->
     <<StreamId/binary, 0, MessageId/binary, 0, Field/binary>>.
 
 frozen(State) ->
-    maps:with([keys, on_shredded, redact_payload, aad], State).
+    maps:with([keys, on_shredded, redact_payload, aad, key_provider, group_for, binds], State).
 
 stream_mode({Pid, _Tag}, State) ->
     case is_worker(Pid, State) of
@@ -764,4 +811,85 @@ redact_payload(Opts) ->
             Bin;
         _ ->
             ?REDACT
+    end.
+
+provider_opt(Opts) ->
+    case maps:get(key_provider, Opts, undefined) of
+        {provider, Mod, _} = Provider when is_atom(Mod) ->
+            Provider;
+        undefined ->
+            undefined;
+        _ ->
+            undefined
+    end.
+
+group_fun(Opts) ->
+    case maps:get(group_for, Opts, undefined) of
+        Fun when is_function(Fun, 1) ->
+            Fun;
+        _ ->
+            undefined
+    end.
+
+upgrade_state(State) ->
+    Binds = case maps:get(binds, State, undefined) of
+        Map when is_map(Map) ->
+            Map;
+        _ ->
+            #{}
+    end,
+    State#{
+        key_provider => maps:get(key_provider, State, undefined),
+        group_for => maps:get(group_for, State, undefined),
+        binds => Binds
+    }.
+
+ctx(State, StreamId) ->
+    #{
+        provider => maps:get(key_provider, State, undefined),
+        group => group_of(State, StreamId)
+    }.
+
+group_of(_State, undefined) ->
+    undefined;
+group_of(State, StreamId) ->
+    case maps:get(binds, State, #{}) of
+        Map when is_map(Map) ->
+            case maps:find(StreamId, Map) of
+                {ok, GroupId} ->
+                    GroupId;
+                error ->
+                    apply_group_for(State, StreamId)
+            end;
+        _ ->
+            apply_group_for(State, StreamId)
+    end.
+
+apply_group_for(State, StreamId) ->
+    case maps:get(group_for, State, undefined) of
+        Fun when is_function(Fun, 1) ->
+            case Fun(StreamId) of
+                GroupId when is_binary(GroupId), byte_size(GroupId) > 0 ->
+                    GroupId;
+                _ ->
+                    undefined
+            end;
+        _ ->
+            undefined
+    end.
+
+do_bind(State, StreamId, GroupId) ->
+    case maps:get(key_provider, State, undefined) of
+        undefined ->
+            {{error, key_provider_required}, State};
+        _Provider ->
+            Binds = maps:put(StreamId, GroupId, maps:get(binds, State, #{})),
+            State1 = State#{binds => Binds},
+            Reply = sql_stream_store_crypto_keys:bind_stream(
+                maps:get(keys, State1),
+                StreamId,
+                GroupId,
+                ctx(State1, StreamId)
+            ),
+            {Reply, State1}
     end.

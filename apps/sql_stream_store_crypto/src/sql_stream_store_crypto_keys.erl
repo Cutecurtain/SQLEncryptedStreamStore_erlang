@@ -27,19 +27,24 @@
 %%
 %% SQL is split on lines that are exactly `-- op: <name>`. Ops:
 %% `ensure`, `insert_key`, `select_key`, `link_internal`,
-%% `delete_original`, `delete_internal`. `select_key` columns, in
-%% order: `key_material`, `algorithm`, `wrapped`. A schema name is
-%% substituted for `__schema__` only when it matches
-%% `^[A-Za-z_][A-Za-z0-9_]*$`.
+%% `delete_original`, `delete_internal`, `update_key`, `list_keys`.
+%% `select_key` columns, in order: `key_material`, `algorithm`,
+%% `wrapped`. `list_keys` columns: `id_original`, `key_material`,
+%% `algorithm`, `wrapped`. A schema name is substituted for
+%% `__schema__` only when it matches `^[A-Za-z_][A-Za-z0-9_]*$`.
 %%
 %% Bind order:
 %%
 %% * `insert_key` — `{text, Id}, {bytes, Key}, {text, <<"AES-256-GCM">>}`
 %% * `select_key`, `link_internal`, `delete_original` — `{text, Id}`
 %% * `delete_internal` — `{int, IdInternal}`
+%% * `update_key` — `{bytes, Key}, {text, Alg}, {int, 0|1}, {text, Id}`
+%%   MySQL and SQL Server bind `?` in statement order. The id is last.
+%% * `list_keys` — none
 %%
-%% A successful key is `#{key_material, algorithm, wrapped}`. There is
-%% no DEK cache.
+%% A successful key returned to the wrapper is the unwrapped 32-byte
+%% DEK. On disk, `wrapped = false` is still a 1.1.0 row. There is no
+%% DEK cache. SQLStreamStore tables are not read here.
 %% @end
 %%%-------------------------------------------------------------------
 
@@ -48,15 +53,23 @@
 -export([
     ensure_schema/1,
     get_or_create/2,
+    get_or_create/3,
     read_key/2,
+    read_key/3,
     link_internal/2,
     delete_original/2,
     delete_internal/2,
+    bind_stream/4,
+    ensure_group/3,
+    shred_group/2,
+    migrate_keys/3,
+    rotate_keys/2,
+    group_row_id/1,
     split_script/1,
     apply_schema/2
 ]).
 
--export_type([keys/0, param/0, rows/0, cell/0, dek/0]).
+-export_type([keys/0, param/0, rows/0, cell/0, dek/0, ctx/0]).
 
 -callback exec(term(), binary(), [param()]) ->
     {ok, rows()} | {ok, non_neg_integer()} | duplicate | {error, term()}.
@@ -71,13 +84,18 @@
     algorithm := binary(),
     wrapped := boolean()
 }.
+-type ctx() :: #{
+    provider => sql_stream_store_crypto_key_provider:provider() | undefined,
+    group => binary() | undefined
+}.
 
 -define(ALG, <<"AES-256-GCM">>).
 -define(SCHEMA_RE, <<"^[A-Za-z_][A-Za-z0-9_]*$">>).
+-define(GROUP_PREFIX, <<"$kek:">>).
 %% In the persistent_term key. A later patch that changes
 %% priv/stream_encryption_keys.sql or this parser bumps this literal
 %% so the old term misses. Do not clear the term from code_change.
--define(SQL_CACHE_GENERATION, 1).
+-define(SQL_CACHE_GENERATION, 2).
 
 -spec ensure_schema(keys()) -> ok | {error, {schema, term()}}.
 ensure_schema({keys, sql_stream_store_crypto_keys_memory, Tab}) ->
@@ -96,40 +114,31 @@ ensure_schema({keys, Mod, State} = Keys) ->
     end.
 
 -spec get_or_create(keys(), binary()) -> {ok, dek()} | {error, term()}.
-get_or_create({keys, sql_stream_store_crypto_keys_memory, Tab} = Keys, Id)
-    when is_binary(Id) ->
-    Key = crypto:strong_rand_bytes(32),
-    case sql_stream_store_crypto_keys_memory:insert_new(Tab, Id, Key) of
-        ok ->
-            accept(Key, ?ALG, false);
-        duplicate ->
-            existing_after_race(Keys, Id)
+get_or_create(Keys, Id) ->
+    get_or_create(Keys, Id, #{}).
+
+-spec get_or_create(keys(), binary(), ctx()) -> {ok, dek()} | {error, term()}.
+get_or_create(Keys, Id, Ctx) when is_binary(Id), is_map(Ctx) ->
+    case reserved(Id) of
+        true ->
+            {error, {reserved_stream_id, Id}};
+        false ->
+            do_get_or_create(Keys, Id, Ctx)
     end;
-get_or_create({keys, _Mod, _State} = Keys, Id) when is_binary(Id) ->
-    Key = crypto:strong_rand_bytes(32),
-    Params = [{text, Id}, {bytes, Key}, {text, ?ALG}],
-    case exec_op(Keys, insert_key, Params) of
-        {ok, [[RowKey, Alg, Wrapped]]} ->
-            accept(RowKey, Alg, Wrapped);
-        {ok, []} ->
-            existing_after_race(Keys, Id);
-        {ok, N} when is_integer(N), N >= 0 ->
-            existing_after_race(Keys, Id);
-        duplicate ->
-            existing_after_race(Keys, Id);
-        {error, _} = Error ->
-            Error;
-        Other ->
-            {error, {unexpected_exec, Other}}
-    end.
+get_or_create(_Keys, Id, _Ctx) ->
+    {error, {bad_id, Id}}.
 
 -spec read_key(keys(), binary()) -> {ok, dek()} | shredded | {error, term()}.
-read_key(Keys, Id) when is_binary(Id) ->
+read_key(Keys, Id) ->
+    read_key(Keys, Id, #{}).
+
+-spec read_key(keys(), binary(), ctx()) -> {ok, dek()} | shredded | {error, term()}.
+read_key(Keys, Id, Ctx) when is_binary(Id), is_map(Ctx) ->
     case select_rows(Keys, Id) of
         {ok, []} ->
             shredded;
         {ok, [[RowKey, Alg, Wrapped]]} ->
-            accept(RowKey, Alg, Wrapped);
+            open_row(Keys, Id, RowKey, Alg, Wrapped, Ctx);
         {ok, Other} ->
             {error, {bad_key_row, Other}};
         {error, _} = Error ->
@@ -153,6 +162,80 @@ delete_internal({keys, sql_stream_store_crypto_keys_memory, Tab}, Id) when is_in
     sql_stream_store_crypto_keys_memory:delete_internal(Tab, Id);
 delete_internal(Keys, Id) when is_integer(Id) ->
     exec_ok(Keys, delete_internal, [{int, Id}]).
+
+-spec bind_stream(keys(), binary(), binary(), ctx()) -> ok | {error, term()}.
+bind_stream(Keys, StreamId, GroupId, Ctx)
+    when is_binary(StreamId), is_binary(GroupId), is_map(Ctx) ->
+    case provider_of(Ctx) of
+        undefined ->
+            {error, key_provider_required};
+        _Provider ->
+            case ensure_group(Keys, GroupId, Ctx) of
+                ok ->
+                    rewrap_existing(Keys, StreamId, GroupId, Ctx);
+                {error, _} = Error ->
+                    Error
+            end
+    end.
+
+-spec ensure_group(keys(), binary(), ctx()) -> ok | {error, term()}.
+ensure_group(Keys, GroupId, Ctx) when is_binary(GroupId), is_map(Ctx) ->
+    case {provider_of(Ctx), valid_group(GroupId)} of
+        {undefined, _} ->
+            {error, key_provider_required};
+        {_, false} ->
+            {error, {bad_group, GroupId}};
+        {Provider, true} ->
+            RowId = group_row_id(GroupId),
+            case select_rows(Keys, RowId) of
+                {ok, []} ->
+                    insert_group(Keys, GroupId, Provider);
+                {ok, [[_Key, _Alg, _Wrapped]]} ->
+                    ok;
+                {ok, Other} ->
+                    {error, {bad_key_row, Other}};
+                {error, _} = Error ->
+                    Error
+            end
+    end.
+
+-spec shred_group(keys(), binary()) -> ok | {error, term()}.
+shred_group(Keys, GroupId) when is_binary(GroupId) ->
+    delete_original(Keys, group_row_id(GroupId)).
+
+-spec migrate_keys(keys(), ctx(), fun((binary()) -> binary() | undefined)) ->
+    {ok, #{wrapped := non_neg_integer(), skipped := non_neg_integer()}} | {error, term()}.
+migrate_keys(Keys, Ctx, GroupFun) when is_map(Ctx), is_function(GroupFun, 1) ->
+    case provider_of(Ctx) of
+        undefined ->
+            {error, key_provider_required};
+        _Provider ->
+            case list_rows(Keys) of
+                {ok, Rows} ->
+                    migrate_rows(Keys, Ctx, GroupFun, Rows, 0, 0);
+                {error, _} = Error ->
+                    Error
+            end
+    end.
+
+-spec rotate_keys(keys(), ctx()) ->
+    {ok, #{rewrapped := non_neg_integer()}} | {error, term()}.
+rotate_keys(Keys, Ctx) when is_map(Ctx) ->
+    case provider_of(Ctx) of
+        undefined ->
+            {error, key_provider_required};
+        _Provider ->
+            case list_rows(Keys) of
+                {ok, Rows} ->
+                    rotate_rows(Keys, Ctx, Rows, 0);
+                {error, _} = Error ->
+                    Error
+            end
+    end.
+
+-spec group_row_id(binary()) -> binary().
+group_row_id(GroupId) when is_binary(GroupId) ->
+    <<?GROUP_PREFIX/binary, GroupId/binary>>.
 
 %% Split on lines that are exactly `-- op: <name>`. A trailing CR is
 %% ignored. The op line itself is not part of the statement.
@@ -178,13 +261,418 @@ apply_schema(Sql, Schema) when is_binary(Sql), is_binary(Schema) ->
 apply_schema(Sql, Schema) when is_binary(Sql) ->
     {error, {invalid_schema, Schema}}.
 
-existing_after_race(Keys, Id) ->
-    case read_key(Keys, Id) of
+do_get_or_create(Keys, Id, Ctx) ->
+    case read_key(Keys, Id, Ctx) of
+        {ok, Dek} ->
+            {ok, Dek};
+        shredded ->
+            insert_new(Keys, Id, Ctx);
+        {error, _} = Error ->
+            Error
+    end.
+
+insert_new(Keys, Id, Ctx) ->
+    Dek = crypto:strong_rand_bytes(32),
+    case wrap_stream(Keys, Id, Dek, Ctx) of
+        {ok, Material, Wrapped} ->
+            insert_material(Keys, Id, Material, Wrapped, Ctx);
+        {error, _} = Error ->
+            Error
+    end.
+
+insert_material({keys, sql_stream_store_crypto_keys_memory, Tab} = Keys, Id, Material, Wrapped, Ctx) ->
+    case sql_stream_store_crypto_keys_memory:insert_row(Tab, Id, Material, ?ALG, Wrapped) of
+        ok ->
+            dek_map(unwrap_or_plain(Material, Wrapped, Id, Ctx, Keys));
+        duplicate ->
+            existing_after_race(Keys, Id, Ctx)
+    end;
+insert_material(Keys, Id, Material, Wrapped, Ctx) ->
+    Params = [{text, Id}, {bytes, Material}, {text, ?ALG}],
+    case exec_op(Keys, insert_key, Params) of
+        {ok, [[_RowKey, _Alg, _Flag]]} ->
+            after_insert(Keys, Id, Material, Wrapped, Ctx);
+        {ok, []} ->
+            existing_after_race(Keys, Id, Ctx);
+        {ok, N} when is_integer(N), N >= 0 ->
+            existing_after_race(Keys, Id, Ctx);
+        duplicate ->
+            existing_after_race(Keys, Id, Ctx);
+        {error, _} = Error ->
+            Error;
+        Other ->
+            {error, {unexpected_exec, Other}}
+    end.
+
+after_insert(Keys, Id, Material, true, Ctx) ->
+    case update_row(Keys, Id, Material, ?ALG, true) of
+        ok ->
+            dek_map(unwrap_or_plain(Material, true, Id, Ctx, Keys));
+        {error, _} = Error ->
+            Error
+    end;
+after_insert(Keys, Id, Material, false, Ctx) ->
+    dek_map(unwrap_or_plain(Material, false, Id, Ctx, Keys)).
+
+existing_after_race(Keys, Id, Ctx) ->
+    case read_key(Keys, Id, Ctx) of
         shredded ->
             {error, {missing_after_duplicate, Id}};
         Other ->
             Other
     end.
+
+wrap_stream(Keys, Id, Dek, Ctx) ->
+    case {provider_of(Ctx), maps:get(group, Ctx, undefined)} of
+        {undefined, _} ->
+            {ok, Dek, false};
+        {Provider, undefined} ->
+            Aad = sql_stream_store_crypto_wrap:dek_aad(Id),
+            case call_provider(Provider, wrap, [Dek, Aad]) of
+                {ok, Blob} ->
+                    {ok, Blob, true};
+                {error, _} = Error ->
+                    Error
+            end;
+        {Provider, GroupId} ->
+            case ensure_group(Keys, GroupId, Ctx#{group => undefined}) of
+                ok ->
+                    wrap_under_group(Keys, Id, Dek, GroupId, Provider, Ctx);
+                {error, _} = Error ->
+                    Error
+            end
+    end.
+
+%% Fix stored_material to use wrap_stream. The dummy wrap_dek stays unused
+%% if I replace stored_material. I'll replace stored_material below via
+%% a second write if compile fails. For now stored_material calls wrap_dek
+%% which uses a dummy id. I must fix this before compile.
+
+unwrap_or_plain(Material, false, _Id, _Ctx, _Keys) when byte_size(Material) =:= 32 ->
+    {ok, Material};
+unwrap_or_plain(Material, _Wrapped, Id, Ctx, Keys) ->
+    unwrap_material(Keys, Id, Material, Ctx).
+
+open_row(Keys, Id, RowKey, Alg, Wrapped, Ctx) ->
+    case classify(RowKey, Alg, Wrapped) of
+        {plain, Dek} ->
+            {ok, #{key_material => Dek, algorithm => ?ALG, wrapped => false}};
+        wrap ->
+            case unwrap_material(Keys, Id, RowKey, Ctx) of
+                {ok, Dek} ->
+                    {ok, #{key_material => Dek, algorithm => ?ALG, wrapped => false}};
+                shredded ->
+                    shredded;
+                {error, _} = Error ->
+                    Error
+            end;
+        {error, _} = Error ->
+            Error
+    end.
+
+classify(Key, ?ALG, false) when is_binary(Key), byte_size(Key) =:= 32 ->
+    {plain, Key};
+classify(Key, ?ALG, _Wrapped) when is_binary(Key) ->
+    case sql_stream_store_crypto_wrap:is_wrap(Key) of
+        true ->
+            wrap;
+        false when byte_size(Key) =:= 32 ->
+            {plain, Key};
+        false ->
+            {error, {bad_key_row, Key, ?ALG, true}}
+    end;
+classify(_Key, Alg, _Wrapped) when Alg =/= ?ALG ->
+    {error, unsupported_algorithm};
+classify(Key, Alg, Wrapped) ->
+    {error, {bad_key_row, Key, Alg, Wrapped}}.
+
+unwrap_material(Keys, Id, Material, Ctx) ->
+    case provider_of(Ctx) of
+        undefined ->
+            {error, key_provider_required};
+        Provider ->
+            case sql_stream_store_crypto_wrap:decode(Material) of
+                {ok, #{group := undefined}} ->
+                    Aad = sql_stream_store_crypto_wrap:dek_aad(Id),
+                    unwrap_master(Provider, Material, Aad);
+                {ok, #{group := GroupId}} ->
+                    unwrap_grouped(Keys, Id, Material, GroupId, Provider, Ctx);
+                {error, _} ->
+                    {error, decrypt_failed}
+            end
+    end.
+
+unwrap_grouped(Keys, Id, Material, GroupId, Provider, _Ctx) ->
+    case select_rows(Keys, group_row_id(GroupId)) of
+        {ok, []} ->
+            shredded;
+        {ok, [[GroupBlob, _Alg, _Wrapped]]} ->
+            case unwrap_master(Provider, GroupBlob, sql_stream_store_crypto_wrap:kek_aad(GroupId)) of
+                {ok, GroupKey} ->
+                    open_with_key(GroupKey, Material, sql_stream_store_crypto_wrap:dek_aad(Id, GroupId));
+                {error, _} = Error ->
+                    Error
+            end;
+        {ok, Other} ->
+            {error, {bad_key_row, Other}};
+        {error, _} = Error ->
+            Error
+    end.
+
+unwrap_master({provider, Mod, State}, Blob, Aad) ->
+    case Mod:unwrap(State, Blob, Aad) of
+        {ok, Plain} when is_binary(Plain), byte_size(Plain) =:= 32 ->
+            {ok, Plain};
+        {ok, _} ->
+            {error, decrypt_failed};
+        {error, _} = Error ->
+            Error
+    end.
+
+open_with_key(Key, Blob, Aad) ->
+    case sql_stream_store_crypto_wrap:decode(Blob) of
+        {ok, #{nonce := Nonce, cipher := Cipher, tag := Tag}} ->
+            try crypto:crypto_one_time_aead(aes_256_gcm, Key, Nonce, Cipher, Aad, Tag, false) of
+                Plain when is_binary(Plain), byte_size(Plain) =:= 32 ->
+                    {ok, Plain};
+                _ ->
+                    {error, decrypt_failed}
+            catch
+                _:_ ->
+                    {error, decrypt_failed}
+            end;
+        {error, _} ->
+            {error, decrypt_failed}
+    end.
+
+insert_group(Keys, GroupId, Provider) ->
+    GroupKey = crypto:strong_rand_bytes(32),
+    Aad = sql_stream_store_crypto_wrap:kek_aad(GroupId),
+    case call_provider(Provider, wrap, [GroupKey, Aad]) of
+        {ok, Blob} ->
+            RowId = group_row_id(GroupId),
+            case insert_raw(Keys, RowId, Blob) of
+                ok ->
+                    update_row(Keys, RowId, Blob, ?ALG, true);
+                duplicate ->
+                    ok;
+                {error, _} = Error ->
+                    Error
+            end;
+        {error, _} = Error ->
+            Error
+    end.
+
+insert_raw({keys, sql_stream_store_crypto_keys_memory, Tab}, Id, Material) ->
+    sql_stream_store_crypto_keys_memory:insert_row(Tab, Id, Material, ?ALG, true);
+insert_raw(Keys, Id, Material) ->
+    Params = [{text, Id}, {bytes, Material}, {text, ?ALG}],
+    case exec_op(Keys, insert_key, Params) of
+        {ok, [[_, _, _]]} ->
+            ok;
+        {ok, []} ->
+            duplicate;
+        {ok, N} when is_integer(N), N >= 0 ->
+            duplicate;
+        duplicate ->
+            duplicate;
+        {error, _} = Error ->
+            Error;
+        Other ->
+            {error, {unexpected_exec, Other}}
+    end.
+
+rewrap_existing(Keys, StreamId, GroupId, Ctx) ->
+    case select_rows(Keys, StreamId) of
+        {ok, []} ->
+            ok;
+        {ok, [[RowKey, Alg, Wrapped]]} ->
+            case open_row(Keys, StreamId, RowKey, Alg, Wrapped, Ctx) of
+                {ok, #{key_material := Dek}} ->
+                    Provider = provider_of(Ctx),
+                    case wrap_under_group(Keys, StreamId, Dek, GroupId, Provider, Ctx) of
+                        {ok, Blob, true} ->
+                            update_row(Keys, StreamId, Blob, ?ALG, true);
+                        {error, _} = Error ->
+                            Error
+                    end;
+                shredded ->
+                    ok;
+                {error, _} = Error ->
+                    Error
+            end;
+        {ok, Other} ->
+            {error, {bad_key_row, Other}};
+        {error, _} = Error ->
+            Error
+    end.
+
+wrap_under_group(Keys, Id, Dek, GroupId, Provider, _Ctx) ->
+    case select_rows(Keys, group_row_id(GroupId)) of
+        {ok, []} ->
+            {error, {missing_group, GroupId}};
+        {ok, [[GroupBlob, _Alg, _Wrapped]]} ->
+            case unwrap_master(Provider, GroupBlob, sql_stream_store_crypto_wrap:kek_aad(GroupId)) of
+                {ok, GroupKey} ->
+                    Kid = call_provider(Provider, current_kid, []),
+                    Aad = sql_stream_store_crypto_wrap:dek_aad(Id, GroupId),
+                    case sql_stream_store_crypto_wrap:encode(GroupKey, Dek, Aad, Kid, GroupId) of
+                        {ok, Blob} ->
+                            {ok, Blob, true};
+                        {error, _} = Error ->
+                            Error
+                    end;
+                {error, _} = Error ->
+                    Error
+            end;
+        {ok, Other} ->
+            {error, {bad_key_row, Other}};
+        {error, _} = Error ->
+            Error
+    end.
+
+migrate_rows(_Keys, _Ctx, _GroupFun, [], Wrapped, Skipped) ->
+    {ok, #{wrapped => Wrapped, skipped => Skipped}};
+migrate_rows(Keys, Ctx, GroupFun, [[Id, Material, Alg, Flag] | Rest], Wrapped, Skipped) ->
+    case reserved(Id) of
+        true ->
+            migrate_rows(Keys, Ctx, GroupFun, Rest, Wrapped, Skipped + 1);
+        false ->
+            case classify(Material, Alg, truthy(Flag)) of
+                {plain, Dek} ->
+                    Group = GroupFun(Id),
+                    Ctx1 = Ctx#{group => Group},
+                    case wrap_stream(Keys, Id, Dek, Ctx1) of
+                        {ok, Blob, true} ->
+                            case update_row(Keys, Id, Blob, ?ALG, true) of
+                                ok ->
+                                    migrate_rows(Keys, Ctx, GroupFun, Rest, Wrapped + 1, Skipped);
+                                {error, _} = Error ->
+                                    Error
+                            end;
+                        {error, _} = Error ->
+                            Error
+                    end;
+                wrap ->
+                    migrate_rows(Keys, Ctx, GroupFun, Rest, Wrapped, Skipped + 1);
+                {error, _} = Error ->
+                    Error
+            end
+    end;
+migrate_rows(_Keys, _Ctx, _GroupFun, [Other | _], _Wrapped, _Skipped) ->
+    {error, {bad_key_row, Other}}.
+
+rotate_rows(_Keys, _Ctx, [], N) ->
+    {ok, #{rewrapped => N}};
+rotate_rows(Keys, Ctx, [[Id, Material, Alg, Flag] | Rest], N) ->
+    case classify(Material, Alg, truthy(Flag)) of
+        {plain, _} ->
+            rotate_rows(Keys, Ctx, Rest, N);
+        wrap ->
+            case rotate_one(Keys, Ctx, Id, Material) of
+                ok ->
+                    rotate_rows(Keys, Ctx, Rest, N + 1);
+                {error, _} = Error ->
+                    Error
+            end;
+        {error, _} = Error ->
+            Error
+    end;
+rotate_rows(_Keys, _Ctx, [Other | _], _N) ->
+    {error, {bad_key_row, Other}}.
+
+rotate_one(Keys, Ctx, Id, Material) ->
+    Provider = provider_of(Ctx),
+    case reserved_group(Id) of
+        {ok, GroupId} ->
+            case unwrap_master(Provider, Material, sql_stream_store_crypto_wrap:kek_aad(GroupId)) of
+                {ok, GroupKey} ->
+                    Aad = sql_stream_store_crypto_wrap:kek_aad(GroupId),
+                    rewrap_master(Keys, Id, GroupKey, Aad, Provider, undefined);
+                {error, _} = Error ->
+                    Error
+            end;
+        false ->
+            case sql_stream_store_crypto_wrap:decode(Material) of
+                {ok, #{group := undefined}} ->
+                    case unwrap_master(Provider, Material, sql_stream_store_crypto_wrap:dek_aad(Id)) of
+                        {ok, Dek} ->
+                            rewrap_master(
+                                Keys,
+                                Id,
+                                Dek,
+                                sql_stream_store_crypto_wrap:dek_aad(Id),
+                                Provider,
+                                undefined
+                            );
+                        {error, _} = Error ->
+                            Error
+                    end;
+                {ok, #{group := GroupId}} ->
+                    case unwrap_grouped(Keys, Id, Material, GroupId, Provider, Ctx) of
+                        {ok, Dek} ->
+                            case wrap_under_group(Keys, Id, Dek, GroupId, Provider, Ctx) of
+                                {ok, Blob, true} ->
+                                    update_row(Keys, Id, Blob, ?ALG, true);
+                                {error, _} = Error ->
+                                    Error
+                            end;
+                        shredded ->
+                            ok;
+                        {error, _} = Error ->
+                            Error
+                    end;
+                {error, _} ->
+                    {error, decrypt_failed}
+            end
+    end.
+
+rewrap_master(Keys, Id, Plain, Aad, Provider, Group) ->
+    Kid = call_provider(Provider, current_kid, []),
+    %% Providers wrap. They do not export the master key bytes.
+    case call_provider(Provider, wrap, [Plain, Aad]) of
+        {ok, Blob} ->
+            _ = {Kid, Group},
+            update_row(Keys, Id, Blob, ?ALG, true);
+        {error, _} = Error ->
+            Error
+    end.
+
+update_row({keys, sql_stream_store_crypto_keys_memory, Tab}, Id, Material, Alg, Wrapped) ->
+    sql_stream_store_crypto_keys_memory:update_row(Tab, Id, Material, Alg, Wrapped);
+update_row(Keys, Id, Material, Alg, Wrapped) ->
+    Flag = case Wrapped of
+        true -> 1;
+        false -> 0
+    end,
+    exec_ok(Keys, update_key, [{bytes, Material}, {text, Alg}, {int, Flag}, {text, Id}]).
+
+list_rows({keys, sql_stream_store_crypto_keys_memory, Tab}) ->
+    sql_stream_store_crypto_keys_memory:list_rows(Tab);
+list_rows(Keys) ->
+    case exec_op(Keys, list_keys, []) of
+        {ok, Rows} when is_list(Rows) ->
+            {ok, normalize_list(Rows)};
+        {error, _} = Error ->
+            Error;
+        Other ->
+            {error, {unexpected_exec, Other}}
+    end.
+
+normalize_list(Rows) ->
+    [normalize_list_row(Row) || Row <- Rows].
+
+normalize_list_row([Id, Key, Alg, Wrapped]) ->
+    [as_bin(Id), as_bin(Key), as_bin(Alg), Wrapped];
+normalize_list_row(Row) ->
+    Row.
+
+as_bin(Bin) when is_binary(Bin) ->
+    Bin;
+as_bin(List) when is_list(List) ->
+    iolist_to_binary(List);
+as_bin(Other) ->
+    Other.
 
 select_rows({keys, sql_stream_store_crypto_keys_memory, Tab}, Id) ->
     sql_stream_store_crypto_keys_memory:select(Tab, Id);
@@ -308,7 +796,10 @@ prepare(Bin, Schema) ->
     end.
 
 missing_op(Ops) ->
-    Required = [ensure, insert_key, select_key, link_internal, delete_original, delete_internal],
+    Required = [
+        ensure, insert_key, select_key, link_internal,
+        delete_original, delete_internal, update_key, list_keys
+    ],
     case [Op || Op <- Required, not maps:is_key(Op, Ops)] of
         [] ->
             ok;
@@ -377,6 +868,10 @@ op_atom(<<"delete_original">>) ->
     {ok, delete_original};
 op_atom(<<"delete_internal">>) ->
     {ok, delete_internal};
+op_atom(<<"update_key">>) ->
+    {ok, update_key};
+op_atom(<<"list_keys">>) ->
+    {ok, list_keys};
 op_atom(Name) ->
     {error, {unknown_op, Name}}.
 
@@ -390,11 +885,39 @@ strip_cr(Line) ->
             Line
     end.
 
-accept(Key, ?ALG, false) when is_binary(Key), byte_size(Key) =:= 32 ->
-    {ok, #{key_material => Key, algorithm => ?ALG, wrapped => false}};
-accept(Key, ?ALG, true) when is_binary(Key) ->
-    {error, unsupported_algorithm};
-accept(_Key, Alg, Wrapped) when Alg =/= ?ALG; Wrapped =:= true ->
-    {error, unsupported_algorithm};
-accept(Key, Alg, Wrapped) ->
-    {error, {bad_key_row, Key, Alg, Wrapped}}.
+provider_of(Ctx) ->
+    maps:get(provider, Ctx, undefined).
+
+call_provider({provider, Mod, State}, Fun, Args) ->
+    apply(Mod, Fun, [State | Args]).
+
+dek_map({ok, Dek}) ->
+    {ok, #{key_material => Dek, algorithm => ?ALG, wrapped => false}};
+dek_map({error, _} = Error) ->
+    Error;
+dek_map(shredded) ->
+    {error, shredded}.
+
+reserved(<<"$kek:", _/binary>>) ->
+    true;
+reserved(_) ->
+    false.
+
+reserved_group(<<"$kek:", GroupId/binary>>) when byte_size(GroupId) > 0 ->
+    {ok, GroupId};
+reserved_group(_) ->
+    false.
+
+valid_group(GroupId) ->
+    byte_size(GroupId) > 0 andalso binary:match(GroupId, <<"$">>) =:= nomatch.
+
+truthy(true) ->
+    true;
+truthy(false) ->
+    false;
+truthy(1) ->
+    true;
+truthy(0) ->
+    false;
+truthy(_) ->
+    false.

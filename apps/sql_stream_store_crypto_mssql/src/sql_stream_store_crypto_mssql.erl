@@ -394,7 +394,8 @@ normalize_rows(Sql, Rows) ->
 is_key_select(Sql) ->
     binary:match(Sql, <<"KeyMaterial">>) =/= nomatch andalso
         binary:match(Sql, <<"Algorithm">>) =/= nomatch andalso
-        binary:match(Sql, <<"Wrapped">>) =/= nomatch.
+        binary:match(Sql, <<"Wrapped">>) =/= nomatch andalso
+        binary:match(Sql, <<"SELECT IdOriginal">>) =:= nomatch.
 
 normalize_key_rows([], Acc) ->
     {ok, lists:reverse(Acc)};
