@@ -9,7 +9,7 @@ Tested against MySQL 5.6, which is what [SQL Stream Store](https://github.com/Cu
 ```erlang
 {deps, [
     {sql_stream_store_mysql, "1.1.0"},
-    {sql_stream_store_crypto_mysql, "1.2.0"}
+    {sql_stream_store_crypto_mysql, "2.0.0"}
 ]}.
 ```
 
@@ -42,7 +42,14 @@ ok = sql_stream_store_mysql_store:create_schema_if_not_exists(Pid),
 EventStore = sql_stream_store:store(sql_stream_store_mysql_store, Pid),
 
 {ok, Keys} = sql_stream_store_crypto_mysql:start_link(#{connect => Connect}),
-{ok, Store} = sql_stream_store_crypto:start_link(EventStore, #{keys => Keys}),
+{ok, Provider} = sql_stream_store_crypto_local_key:start_link(#{
+    kid => <<"local-1">>,
+    key => MasterKey32
+}),
+{ok, Store} = sql_stream_store_crypto:start_link(EventStore, #{
+    keys => Keys,
+    key_provider => Provider
+}),
 ok = sql_stream_store_crypto:ensure_schema(Store).
 ```
 

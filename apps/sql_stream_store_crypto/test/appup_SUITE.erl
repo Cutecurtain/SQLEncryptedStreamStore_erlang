@@ -1,5 +1,5 @@
 %%%-------------------------------------------------------------------
-%% @doc The 1.2.0 appup names the store callback and upgrades its state.
+%% @doc The 2.0.0 appup names the store callback and upgrades its state.
 %% @end
 %%%-------------------------------------------------------------------
 
@@ -28,7 +28,7 @@ appup_upgrades_from_1_1_0(_Config) ->
     ]),
     true = filelib:is_file(File),
     {ok, [{Vsn, Up, Down}]} = file:consult(File),
-    "1.2.0" = Vsn,
+    "2.0.0" = Vsn,
     [{"1.1.0", Instructions}] = Up,
     true = lists:member({update, sql_stream_store_crypto_store, {advanced, []}}, Instructions),
     true = lists:member({add_module, sql_stream_store_crypto_wrap}, Instructions),
@@ -51,4 +51,12 @@ code_change_fills_wrap_defaults(_Config) ->
     {ok, New} = sql_stream_store_crypto_store:code_change("1.1.0", Old, []),
     undefined = maps:get(key_provider, New),
     undefined = maps:get(group_for, New),
-    true = is_map(maps:get(binds, New)).
+    true = is_map(maps:get(binds, New)),
+    %% A relup cannot invent a master key. New writes stay refused
+    %% until the process is restarted with a provider.
+    {error, key_provider_required} =
+        sql_stream_store_crypto_keys:get_or_create(
+            {keys, sql_stream_store_crypto_keys_memory, ets:new(upgrade_keys, [set])},
+            <<"s">>,
+            #{provider => maps:get(key_provider, New)}
+        ).

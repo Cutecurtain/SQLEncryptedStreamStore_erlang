@@ -223,8 +223,13 @@ start_client(Listener) ->
     sql_stream_store:store(sql_stream_store_http_store, Pid).
 
 wrap(Inner, Keys) ->
+    {ok, Provider} = sql_stream_store_crypto_local_key:start_link(#{
+        kid => <<"test">>,
+        key => crypto:strong_rand_bytes(32)
+    }),
     {ok, Store} = sql_stream_store_crypto:start_link(Inner, #{
         keys => Keys,
+        key_provider => Provider,
         dispose_inner => false
     }),
     ok = sql_stream_store_crypto:ensure_schema(Store),

@@ -13,8 +13,8 @@
     all/0,
     init_per_testcase/2,
     end_per_testcase/2,
-    unwrapped_default_still_reads/1,
-    wrapped_row_is_not_plaintext_key/1,
+    start_without_provider_is_error/1,
+    new_key_is_wrapped_not_plaintext/1,
     migrate_wraps_legacy_rows/1,
     read_legacy_row_during_migration/1,
     wrapped_without_provider_is_error/1,
@@ -26,8 +26,8 @@
 
 all() ->
     [
-        unwrapped_default_still_reads,
-        wrapped_row_is_not_plaintext_key,
+        start_without_provider_is_error,
+        new_key_is_wrapped_not_plaintext,
         migrate_wraps_legacy_rows,
         read_legacy_row_during_migration,
         wrapped_without_provider_is_error,
@@ -37,10 +37,10 @@ all() ->
         bind_does_not_infer_tenant_from_stream_id
     ].
 
-init_per_testcase(unwrapped_default_still_reads, Config) ->
-    start_case(Config, #{});
+init_per_testcase(start_without_provider_is_error, Config) ->
+    Config;
 init_per_testcase(wrapped_without_provider_is_error, Config) ->
-    start_case(Config, #{});
+    start_keys_only(Config);
 init_per_testcase(_Name, Config) ->
     {ok, Provider} = sql_stream_store_crypto_local_key:start_link(#{
         kid => <<"local-1">>,
@@ -59,16 +59,16 @@ end_per_testcase(_Name, Config) ->
     stop(?config(inner, Config)),
     ok.
 
-unwrapped_default_still_reads(Config) ->
-    Plain = marker(<<"plain">>),
-    append(Config, <<"s">>, <<"m1">>, Plain),
-    [Message] = read_wrapped(Config, <<"s">>),
-    Plain = Message#stream_message.json_data,
-    {ok, #{wrapped := false, key_material := Key}} =
-        sql_stream_store_crypto_keys:read_key(?config(keys, Config), <<"s">>),
-    32 = byte_size(Key).
+start_without_provider_is_error(_Config) ->
+    {ok, Inner} = sql_stream_store_crypto_fake:start(),
+    {ok, Keys} = sql_stream_store_crypto_keys_memory:start_link(),
+    {error, key_provider_required} =
+        sql_stream_store_crypto:start_link(Inner, #{keys => Keys}),
+    {error, key_provider_required} =
+        sql_stream_store_crypto_keys:get_or_create(Keys, <<"s">>),
+    stop(Inner).
 
-wrapped_row_is_not_plaintext_key(Config) ->
+new_key_is_wrapped_not_plaintext(Config) ->
     Plain = marker(<<"wrap">>),
     append(Config, <<"s">>, <<"m1">>, Plain),
     [Message] = read_wrapped(Config, <<"s">>),
@@ -170,6 +170,10 @@ bind_does_not_infer_tenant_from_stream_id(Config) ->
     [Message] = read_wrapped(Config, <<"t/acme/ticket/1">>),
     Plain = marker(<<"tenant">>),
     Plain = Message#stream_message.json_data.
+
+start_keys_only(Config) ->
+    {ok, Keys} = sql_stream_store_crypto_keys_memory:start_link(),
+    [{keys, Keys} | Config].
 
 start_case(Config, Opts) ->
     {ok, Inner} = sql_stream_store_crypto_fake:start(),

@@ -146,24 +146,29 @@ set_stream_metadata_keeps_maxage(Config) ->
 get_or_create_twice_one_row(Config) ->
     Keys = ?config(keys, Config),
     Id = <<"get-or-create">>,
+    Ctx = #{provider => ?config(provider, Config)},
     {ok, #{key_material := Key, algorithm := <<"AES-256-GCM">>, wrapped := false}} =
-        sql_stream_store_crypto_keys:get_or_create(Keys, Id),
+        sql_stream_store_crypto_keys:get_or_create(Keys, Id, Ctx),
     true = is_binary(Key) andalso byte_size(Key) =:= 32,
     {ok, #{key_material := Key, algorithm := <<"AES-256-GCM">>, wrapped := false}} =
-        sql_stream_store_crypto_keys:get_or_create(Keys, Id),
+        sql_stream_store_crypto_keys:get_or_create(Keys, Id, Ctx),
     1 = key_count(Config, Id).
 
 delete_stream_removes_key(Config) ->
     StreamId = <<"delete-key">>,
     append(Config, StreamId, <<"00000000-0000-0000-0000-000000000004">>),
-    {ok, #{}} = sql_stream_store_crypto_keys:read_key(?config(keys, Config), StreamId),
+    {ok, #{}} = sql_stream_store_crypto_keys:read_key(
+        ?config(keys, Config), StreamId, #{provider => ?config(provider, Config)}
+    ),
     ok = sql_stream_store:delete_stream(?config(store, Config), StreamId, ?EXPECTED_VERSION_ANY),
     shredded = sql_stream_store_crypto_keys:read_key(?config(keys, Config), StreamId),
     0 = key_count(Config, StreamId).
 
 link_internal_ambiguous_stream(Config) ->
     Id = <<"ambiguous-stream">>,
-    {ok, #{}} = sql_stream_store_crypto_keys:get_or_create(?config(keys, Config), Id),
+    {ok, #{}} = sql_stream_store_crypto_keys:get_or_create(
+        ?config(keys, Config), Id, #{provider => ?config(provider, Config)}
+    ),
     ok = with_conn(Config, fun(Conn) ->
         insert_stream(Conn, lists:duplicate(42, $a), Id),
         insert_stream(Conn, lists:duplicate(42, $b), Id)
@@ -175,12 +180,16 @@ start_wrapper(Fixture, Config) ->
     Database = maps:get(database, Fixture),
     Connect = fun() -> sql_stream_store_mssql_container:connect(Database) end,
     {ok, Keys} = sql_stream_store_crypto_mssql:start_link(#{connect => Connect}),
+    {ok, Provider} = sql_stream_store_crypto_local_key:start_link(#{
+        kid => <<"test">>,
+        key => crypto:strong_rand_bytes(32)
+    }),
     {ok, Store} = sql_stream_store_crypto:start_link(
         maps:get(store, Fixture),
-        #{keys => Keys, dispose_inner => false}
+        #{keys => Keys, key_provider => Provider, dispose_inner => false}
     ),
     ok = sql_stream_store_crypto:ensure_schema(Store),
-    [{fixture, Fixture}, {keys, Keys}, {store, Store}, {database, Database} | Config].
+    [{fixture, Fixture}, {keys, Keys}, {store, Store}, {database, Database}, {provider, Provider} | Config].
 
 append(Config, StreamId, MessageId) ->
     {ok, #append_result{}} = sql_stream_store:append_to_stream(

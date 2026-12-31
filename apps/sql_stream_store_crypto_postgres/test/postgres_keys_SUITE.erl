@@ -123,19 +123,22 @@ set_stream_metadata_keeps_maxage(Config) ->
 get_or_create_twice_one_row(Config) ->
     Keys = ?config(keys, Config),
     Id = <<"one-key">>,
+    Ctx = #{provider => ?config(provider, Config)},
     {ok, #{key_material := Key, algorithm := <<"AES-256-GCM">>, wrapped := false}} =
-        sql_stream_store_crypto_keys:get_or_create(Keys, Id),
+        sql_stream_store_crypto_keys:get_or_create(Keys, Id, Ctx),
     true = is_binary(Key),
     32 = byte_size(Key),
     {ok, #{key_material := Key, algorithm := <<"AES-256-GCM">>, wrapped := false}} =
-        sql_stream_store_crypto_keys:get_or_create(Keys, Id),
+        sql_stream_store_crypto_keys:get_or_create(Keys, Id, Ctx),
     1 = key_count(Config, Id).
 
 delete_stream_removes_key(Config) ->
     Keys = ?config(keys, Config),
     StreamId = <<"delete-me">>,
     ok = append(Config, StreamId),
-    {ok, #{key_material := Key}} = sql_stream_store_crypto_keys:read_key(Keys, StreamId),
+    {ok, #{key_material := Key}} = sql_stream_store_crypto_keys:read_key(
+        Keys, StreamId, #{provider => ?config(provider, Config)}
+    ),
     true = is_binary(Key),
     ok = sql_stream_store:delete_stream(?config(store, Config), StreamId, ?EXPECTED_VERSION_ANY),
     0 = key_count(Config, StreamId),
@@ -202,14 +205,21 @@ started(Config, Fixture, Ensure) ->
         connect => Connect,
         schema => maps:get(schema, Fixture)
     }),
-    {ok, Store} = sql_stream_store_crypto:start_link(maps:get(store, Fixture), #{keys => Keys}),
+    {ok, Provider} = sql_stream_store_crypto_local_key:start_link(#{
+        kid => <<"test">>,
+        key => crypto:strong_rand_bytes(32)
+    }),
+    {ok, Store} = sql_stream_store_crypto:start_link(
+        maps:get(store, Fixture),
+        #{keys => Keys, key_provider => Provider}
+    ),
     case Ensure of
         true ->
             ok = sql_stream_store_crypto:ensure_schema(Store);
         false ->
             ok
     end,
-    [{fixture, Fixture}, {keys, Keys}, {store, Store}, {connect, Connect} | Config].
+    [{fixture, Fixture}, {keys, Keys}, {store, Store}, {connect, Connect}, {provider, Provider} | Config].
 
 stop_store({store, _, Pid} = Store) ->
     _ = sql_stream_store:dispose(Store),

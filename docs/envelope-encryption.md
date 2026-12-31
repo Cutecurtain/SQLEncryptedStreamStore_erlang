@@ -24,7 +24,7 @@ ok = sql_stream_store_crypto:crypto_shred(Store, StreamId).
 
 `crypto_shred_internal/2` stays. The store handle stays `{store, sql_stream_store_crypto_store, Pid}`. Append still creates the DEK on first write. `sql_stream_store:*` is unchanged. Payload envelope detection, AAD, `$stream-metadata`, and the shred read policy are unchanged.
 
-Without a key provider, new keys are still stored as in 1.1.0: 32 raw bytes, `wrapped = false`. That default keeps existing callers, including Ephemeral Ticket 1.1.0 pins, working. It does **not** close the backup hole. Closing that hole is opt-in: pass a provider. See "Decisions for Aron".
+2.0.0 requires `key_provider`. A start without it returns `{error, key_provider_required}`. New stream keys are never stored in plaintext. A 1.1.0 caller must pass a provider and must migrate existing plaintext rows. See the migration guide below and [CHANGELOG.md](../CHANGELOG.md).
 
 ## Key hierarchy
 
@@ -74,7 +74,7 @@ A KMS adapter is a later module that implements the same behaviour. This release
 
 The table is still `stream_encryption_keys`. No new table. Group keys are rows in that table.
 
-### Stream row, unwrapped (1.1.0, and 1.2.0 with no provider)
+### Stream row, unwrapped (1.1.0 only; 2.0.0 reads these until migration)
 
 | Column | Value |
 | --- | --- |
@@ -135,7 +135,7 @@ MySQL `VARBINARY(1024)` and SQL Server `VARBINARY(1024)` already sized the colum
 
 ## Write path
 
-No provider: insert 32 raw bytes, `wrapped = false`, as 1.1.0.
+No provider: `{error, key_provider_required}`. Do not insert 32 raw bytes.
 
 Provider, no group: generate DEK, wrap with master, insert blob with `wrapped = true`.
 
@@ -167,7 +167,7 @@ ok = sql_stream_store_crypto:crypto_shred_group(Store, GroupId).
 
 `crypto_shred_group/2` deletes the group row. Idempotent. Stream rows stay. Reads of those streams become `shredded`. A later append that still names the group creates a **new** group key. Old wraps stay undecryptable, same as append-after-stream-shred today. The library does not seal the group.
 
-`migrate_keys/1` rewrites every `wrapped = false` stream row into a wrap under the current master, or under the stream's group if `group_for` or a prior bind names one. Requires a provider. Safe to run while 1.2.0 is reading: each row is updated in place; readers accept both forms.
+`migrate_keys/1` rewrites every `wrapped = false` stream row into a wrap under the current master, or under the stream's group if `group_for` or a prior bind names one. Requires a provider. Safe to run while 2.0.0 is reading: each row is updated in place; readers accept both forms.
 
 `rotate_keys/1` unwraps each wrapped row with the provider (current and `previous` kids) and wraps again with `current_kid`. Unwrapped rows are left for `migrate_keys/1`.
 
@@ -175,12 +175,13 @@ ok = sql_stream_store_crypto:crypto_shred_group(Store, GroupId).
 
 ## Migration steps
 
-1. Deploy 1.2.0 packages. Do not pass a provider yet. Reads and writes match 1.1.0. 1.1.0 readers can still read these rows.
-2. Restart or relup every reader onto 1.2.0 **before** any writer stores `wrapped = true`. A 1.1.0 reader that sees `wrapped = true` returns `{error, unsupported_algorithm}`.
-3. Start each wrapper with `key_provider`. New streams are wrapped. Old `wrapped = false` rows still decrypt.
-4. Call `migrate_keys/1` until `wrapped` count covers the table. After that, a database or backup without the master key cannot decrypt.
-5. Optional: `bind_stream` / `group_for`, then `migrate_keys` again so existing DEKs sit under the group.
-6. Optional: add a new master kid, keep the old kid in `previous`, call `rotate_keys/1`, then drop the old kid.
+1. Move every reader to 2.0.0 before any 2.0.0 writer appends. A 1.1.0 reader that sees `wrapped = true` returns `{error, unsupported_algorithm}`.
+2. Start each wrapper with `key_provider`. New streams are wrapped. Old `wrapped = false` rows still decrypt.
+3. Call `migrate_keys/1` until no plaintext stream key remains. After that, a database or backup without the master key cannot decrypt.
+4. Optional: `bind_stream` / `group_for`, then `migrate_keys` again so existing DEKs sit under the group.
+5. Optional: add a new master kid, keep the old kid in `previous`, call `rotate_keys/1`, then drop the old kid.
+
+A relup from 1.1.0 does not install a provider. After relup, old plaintext keys still read. A new append fails with `{error, key_provider_required}` until the wrapper is started again with a provider.
 
 There is no automatic migration on `ensure_schema/1`. Schema ensure still creates the key table only. The 1.1.0 table already has `wrapped` and a `key_material` column sized for a blob. No `ALTER TABLE`.
 
@@ -207,7 +208,7 @@ A backup that still contains the shredded row, or the group row, undoes shred on
 
 ## Hot upgrade
 
-1.1.0 is the boot version and has no `.appup`. 1.2.0 ships `.appup` from 1.1.0 for every changed application.
+1.1.0 is the boot version and has no `.appup`. 2.0.0 ships `.appup` from 1.1.0 for every changed application. 1.2.0 was not published.
 
 Store process state gains `key_provider`, `group_for`, and an ETS table for explicit binds. `code_change/3` fills defaults: no provider, no `group_for`, new bind table. That is `{update, sql_stream_store_crypto_store, {advanced, []}}`.
 
@@ -215,33 +216,31 @@ Changed plain modules are `{load_module, Mod}`. New modules are `{add_module, Mo
 
 SQL `persistent_term` is not cleared in `code_change`. Generation 2 misses the old term.
 
-A 1.1.0 process that never passed a provider keeps writing unwrapped keys after relup, matching the default. Passing a provider requires a new `start_link`, not a relup of an old handle.
+A 1.1.0 process has no provider. After relup, `code_change/3` leaves `key_provider` undefined. Reads of old plaintext keys still work. A new append returns `{error, key_provider_required}`. Restart the wrapper with a provider before appending.
 
 SQLite adapter state does not change. Its appup updates the callback because the module list of the child names it only if that module changed. If only `priv/stream_encryption_keys.sql` changes, the SQLite application still bumps version so the new SQL is published, and the appup loads nothing extra if no `.erl` changed. If the adapter `.erl` is unchanged, `{load_module, sql_stream_store_crypto_keys}` is not in the SQLite appup; the common application owns that module.
 
-## What would break the public API
+## What breaks the public API
 
-These would be breaking, and are **not** done in 1.2.0:
+2.0.0 breaks a 1.x caller that starts the wrapper without `key_provider`. That start now returns `{error, key_provider_required}`.
 
-- Requiring `key_provider` on `start_link/2`.
-- Writing `wrapped = true` when no provider was passed.
-- Changing `crypto_shred/2` to shred a group.
-- Inferring a group from the stream id.
-- Changing payload envelope `v=1`.
-- Changing `select_key` column order.
-- Returning wrapped bytes from `read_key` as if they were a DEK.
+These stay compatible:
 
-1.2.0 is a minor version: old `start_link/2`, `ensure_schema/1`, and `crypto_shred/2` keep working.
+- `ensure_schema/1`, `crypto_shred/2`, `crypto_shred_internal/2`
+- the store handle and `sql_stream_store:*`
+- payload envelope `v=1`
+- `select_key` column order
+- per-stream shred
 
-A later major that refuses to start without a provider would force Ephemeral Ticket to pass `key_provider` in `ephemeral_ticket_store_factory`. That is not this release.
+The library still does not infer a group from the stream id, and `crypto_shred/2` still shreds one stream.
 
 ## Ephemeral Ticket
 
 Current production calls: adapter `start_link/1`, `sql_stream_store_crypto:start_link(Inner, #{keys => Keys})`, `ensure_schema/1`, `crypto_shred/2`. Keys are created on first append. Edge and central sync plaintext. Control and customer are separate schemas and separate wrappers.
 
-To keep running on 1.2.0 with no factory change: bump the Hex pins together (`sql_stream_store_crypto`, `sql_stream_store_crypto_postgres`, `sql_stream_store_crypto_sqlite`). Keys stay unwrapped until a provider is passed. The backup hole stays open.
+2.0.0 requires a factory change. `ephemeral_ticket_store_factory` must pass `key_provider` on each `sql_stream_store_crypto:start_link/2`. Control and customer wrappers each need a provider. They may share one operator master or use two providers. After the readers are on 2.0.0, call `migrate_keys/1` on each wrapper so existing plaintext keys are wrapped. Group keys for tenants need explicit `ensure_group` / `bind_stream` or a `group_for` fun the product writes. The library will not parse `t/<tenant>/`.
 
-To close the hole, the factory must pass `key_provider` on each wrapper. Control and customer should not share a master only by accident: they can share one operator master, or use two providers. Group keys for tenants need explicit `ensure_group` / `bind_stream` or a `group_for` fun the product writes. The library will not parse `t/<tenant>/`.
+Bump the Hex pins together: `sql_stream_store_crypto`, `sql_stream_store_crypto_postgres`, and `sql_stream_store_crypto_sqlite`.
 
 Forget stays `crypto_shred/2`. Edge shred and central shred stay two calls. `customer_closed` shred is not implemented here.
 
@@ -252,17 +251,18 @@ Forget stays `crypto_shred/2`. Edge shred and central shred stay two calls. `cus
 - `sql_stream_store`: no change. Messages schema unchanged. No SQLStreamStore SQL file is edited. If a later key-management idea needed a store SQL change, that would stop for Aron; this release does not need one.
 - `sql_stream_store_actors`: no change required. `shred_tree/2` still calls `crypto_shred/2` per stream. Optional later follow-up: a tenant-level shred that calls `crypto_shred_group/2`. Not required for wrap to work.
 
-## Decisions for Aron
+## Decisions Aron has made
 
-1. **Require a provider in a later major?** 1.2.0 leaves wrap opt-in so `start_link(Inner, #{keys => Keys})` keeps working. Until Ephemeral Ticket passes a provider, keys stay plaintext in the database.
-2. **Where does the master key live in production?** Process env, file, or KMS. This release ships the behaviour and the local provider only.
-3. **Should the library infer a group from `t/<tenant>/...`?** Default is no. Membership is explicit.
-4. **Should edge and central share a customer group key?** Default is no. They keep separate key tables and plaintext sync.
-5. **Should control streams use a wrap key separate from customer keys?** The two wrapper handles already allow that. Which provider each handle gets is an operator choice.
-6. **Should `customer_closed` call `crypto_shred_group/2`?** Product decision. Not implemented in the library.
-7. **Should forget of one ticket stay per-stream shred under a customer key?** This design keeps that. Confirm if product wants otherwise.
-8. **Rolling upgrade:** confirm that every 1.1.0 reader is gone, or on 1.2.0, before any writer stores wrapped rows.
+- A key provider is required. New stream keys are never stored in plaintext.
+- The crypto packages are 2.0.0.
+
+## Still open for the product
+
+- Where the master key lives in production: process env, file, or KMS. This release ships the behaviour and the local provider only.
+- Whether edge and central share a customer group key. The library default is separate key tables and plaintext sync.
+- Whether `customer_closed` calls `crypto_shred_group/2`. Not implemented in the library.
+- Whether control streams use a wrap key separate from customer keys. The two wrapper handles already allow that.
 
 ## Version
 
-Recommend **1.2.0** for `sql_stream_store_crypto` and each dialect package in this repository. Appup from 1.1.0 is included. Do not publish from this change set; Aron publishes after merge, in order: `sql_stream_store` (unchanged), then these crypto packages, then `sql_stream_store_actors` (unchanged).
+**2.0.0** for `sql_stream_store_crypto` and each dialect package in this repository. Appup from 1.1.0 is included.

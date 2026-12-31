@@ -7,7 +7,7 @@ Postgres key adapter. One module. SQL is `priv/stream_encryption_keys.sql`.
 ```erlang
 {deps, [
     {sql_stream_store_postgres, "1.1.0"},
-    {sql_stream_store_crypto_postgres, "1.2.0"}
+    {sql_stream_store_crypto_postgres, "2.0.0"}
 ]}.
 ```
 
@@ -43,7 +43,14 @@ EventStore = sql_stream_store:store(sql_stream_store_postgres_store, Pid),
     connect => Connect,
     schema => <<"dbo">>
 }),
-{ok, Store} = sql_stream_store_crypto:start_link(EventStore, #{keys => Keys}),
+{ok, Provider} = sql_stream_store_crypto_local_key:start_link(#{
+    kid => <<"local-1">>,
+    key => MasterKey32
+}),
+{ok, Store} = sql_stream_store_crypto:start_link(EventStore, #{
+    keys => Keys,
+    key_provider => Provider
+}),
 ok = sql_stream_store_crypto:ensure_schema(Store).
 ```
 

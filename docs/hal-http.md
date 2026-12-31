@@ -11,7 +11,14 @@ Wrap the SQL store with the adapter for that database. Pass the wrapper to HAL.
     connect => Connect,
     schema => <<"dbo">>
 }),
-{ok, Store} = sql_stream_store_crypto:start_link(EventStore, #{keys => Keys}),
+{ok, Provider} = sql_stream_store_crypto_local_key:start_link(#{
+    kid => <<"local-1">>,
+    key => MasterKey32
+}),
+{ok, Store} = sql_stream_store_crypto:start_link(EventStore, #{
+    keys => Keys,
+    key_provider => Provider
+}),
 ok = sql_stream_store_crypto:ensure_schema(Store),
 {ok, Listener} = sql_stream_store_hal:start_link(Store, #{}),
 ```

@@ -325,7 +325,7 @@ existing_after_race(Keys, Id, Ctx) ->
 wrap_stream(Keys, Id, Dek, Ctx) ->
     case {provider_of(Ctx), maps:get(group, Ctx, undefined)} of
         {undefined, _} ->
-            {ok, Dek, false};
+            {error, key_provider_required};
         {Provider, undefined} ->
             Aad = sql_stream_store_crypto_wrap:dek_aad(Id),
             case call_provider(Provider, wrap, [Dek, Aad]) of

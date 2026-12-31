@@ -75,7 +75,12 @@ disposed_table() ->
 -spec start_link(sql_stream_store:store(), map()) -> {ok, pid()} | {error, term()}.
 start_link({store, Mod, _} = Inner, #{keys := {keys, KeyMod, _}} = Opts)
     when is_atom(Mod), is_atom(KeyMod) ->
-    gen_server:start_link(?MODULE, Opts#{inner => Inner}, []);
+    case provider_opt(Opts) of
+        {provider, _, _} ->
+            gen_server:start_link(?MODULE, Opts#{inner => Inner}, []);
+        undefined ->
+            {error, key_provider_required}
+    end;
 start_link(Store, Opts) ->
     {error, {bad_options, Store, Opts}}.
 
@@ -817,8 +822,6 @@ provider_opt(Opts) ->
     case maps:get(key_provider, Opts, undefined) of
         {provider, Mod, _} = Provider when is_atom(Mod) ->
             Provider;
-        undefined ->
-            undefined;
         _ ->
             undefined
     end.
