@@ -7,7 +7,7 @@ Postgres key adapter. One module. SQL is `priv/stream_encryption_keys.sql`.
 ```erlang
 {deps, [
     {sql_stream_store_postgres, "1.1.0"},
-    {sql_stream_store_crypto_postgres, "2.1.0"}
+    {sql_stream_store_crypto_postgres, "2.1.1"}
 ]}.
 ```
 

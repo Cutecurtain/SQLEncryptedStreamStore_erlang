@@ -986,7 +986,11 @@ shred_stream(State, StreamId) ->
             sql_stream_store_crypto_keys:delete_original(Keys, StreamId)
     end.
 
-reserved_id(<<"$", _/binary>>) ->
+reserved_id(<<"$kek:", _/binary>>) ->
+    true;
+reserved_id(<<"$bind:", _/binary>>) ->
+    true;
+reserved_id(<<"$strict">>) ->
     true;
 reserved_id(_) ->
     false.

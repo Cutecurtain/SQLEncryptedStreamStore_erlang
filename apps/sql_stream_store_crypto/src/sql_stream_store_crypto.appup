@@ -1,21 +1,37 @@
-{"2.1.0",
- [{"2.0.0", [
-     {update, sql_stream_store_crypto_store, {advanced, []}},
-     {load_module, sql_stream_store_crypto},
+{"2.1.1",
+ [{"2.1.0", [
+     {load_module, sql_stream_store_crypto_local_key},
      {load_module, sql_stream_store_crypto_keys},
-     {load_module, sql_stream_store_crypto_local_key}
+     {update, sql_stream_store_crypto_store, {advanced, []},
+         [sql_stream_store_crypto_local_key, sql_stream_store_crypto_keys]},
+     {load_module, sql_stream_store_crypto}
+ ]},
+  {"2.0.0", [
+     {load_module, sql_stream_store_crypto_local_key},
+     {load_module, sql_stream_store_crypto_keys},
+     {update, sql_stream_store_crypto_store, {advanced, []},
+         [sql_stream_store_crypto_local_key, sql_stream_store_crypto_keys]},
+     {load_module, sql_stream_store_crypto}
  ]},
   {"1.1.0", [
-     {update, sql_stream_store_crypto_store, {advanced, []}},
-     {load_module, sql_stream_store_crypto},
+     {add_module, sql_stream_store_crypto_wrap},
+     {add_module, sql_stream_store_crypto_key_provider},
+     {add_module, sql_stream_store_crypto_local_key},
      {load_module, sql_stream_store_crypto_keys},
      {load_module, sql_stream_store_crypto_keys_memory},
      {load_module, sql_stream_store_crypto_sup},
-     {add_module, sql_stream_store_crypto_wrap},
-     {add_module, sql_stream_store_crypto_key_provider},
-     {add_module, sql_stream_store_crypto_local_key}
+     {update, sql_stream_store_crypto_store, {advanced, []},
+         [sql_stream_store_crypto_local_key, sql_stream_store_crypto_keys]},
+     {load_module, sql_stream_store_crypto}
  ]}],
- [{"2.0.0", [
+ [{"2.1.0", [
+     {update, sql_stream_store_crypto_store, {advanced, []},
+         [sql_stream_store_crypto_local_key, sql_stream_store_crypto_keys]},
+     {load_module, sql_stream_store_crypto_local_key},
+     {load_module, sql_stream_store_crypto_keys},
+     {load_module, sql_stream_store_crypto}
+ ]},
+  {"2.0.0", [
      {update, sql_stream_store_crypto_store, {advanced, []}},
      {load_module, sql_stream_store_crypto},
      {load_module, sql_stream_store_crypto_keys},

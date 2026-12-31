@@ -25,7 +25,9 @@
     reserved_id_cannot_shred_a_group/1,
     bind_survives_restart/1,
     strict_rejects_plaintext_rows/1,
-    bad_key_row_hides_material/1
+    bad_key_row_hides_material/1,
+    dollar_stream_stays_readable/1,
+    bad_provider_options_hide_key/1
 ]).
 
 all() ->
@@ -42,10 +44,14 @@ all() ->
         reserved_id_cannot_shred_a_group,
         bind_survives_restart,
         strict_rejects_plaintext_rows,
-        bad_key_row_hides_material
+        bad_key_row_hides_material,
+        dollar_stream_stays_readable,
+        bad_provider_options_hide_key
     ].
 
 init_per_testcase(start_without_provider_is_error, Config) ->
+    Config;
+init_per_testcase(bad_provider_options_hide_key, Config) ->
     Config;
 init_per_testcase(wrapped_without_provider_is_error, Config) ->
     start_keys_only(Config);
@@ -167,6 +173,33 @@ stream_shred_keeps_sibling_under_group(Config) ->
     {error, shredded} = sql_stream_store:read_stream_forwards(Store, <<"a">>, 0, 10, true),
     [Message] = read_wrapped(Config, <<"b">>),
     PlainB = Message#stream_message.json_data.
+
+dollar_stream_stays_readable(Config) ->
+    Store = ?config(store, Config),
+    Plain = marker(<<"dollar">>),
+    append(Config, <<"$foo">>, <<"m1">>, Plain),
+    [Message] = read_wrapped(Config, <<"$foo">>),
+    Plain = Message#stream_message.json_data,
+    ok = sql_stream_store_crypto:crypto_shred(Store, <<"$foo">>),
+    {error, shredded} = sql_stream_store:read_stream_forwards(Store, <<"$foo">>, 0, 10, true).
+
+bad_provider_options_hide_key(_Config) ->
+    Key = <<"MASTER-KEY-LEAK-TEST-BYTES-32!!!">>,
+    Error = sql_stream_store_crypto_local_key:start_link(#{
+        kid => <<"local-1">>,
+        key => Key,
+        previous => bad
+    }),
+    {error, {bad_options, previous}} = Error,
+    Text = lists:flatten(io_lib:format("~p", [Error])),
+    nomatch = string:find(Text, binary_to_list(Key)),
+    Short = sql_stream_store_crypto_local_key:start_link(#{
+        kid => <<"local-1">>,
+        key => <<"short">>
+    }),
+    {error, bad_options} = Short,
+    ShortText = lists:flatten(io_lib:format("~p", [Short])),
+    nomatch = string:find(ShortText, "short").
 
 reserved_id_cannot_shred_a_group(Config) ->
     Store = ?config(store, Config),

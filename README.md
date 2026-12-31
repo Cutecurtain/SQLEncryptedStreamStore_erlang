@@ -105,17 +105,19 @@ A state change is `{update, Mod, {advanced, Extra}}` and a real `code_change/3`.
 
 A crypto appup cannot name a SQLStreamStore module. If `sql_stream_store_common` changes, suspend these callbacks in the same relup before those modules load, or the purge kills a process that is inside them.
 
-2.1.0 is the release to use. 2.0.0 must not be used and must not be published. The store callback is `{update, sql_stream_store_crypto_store, {advanced, []}}`. A relup from 1.1.0 does not invent a provider. Restart the wrapper with `key_provider` before appending, or set `application:set_env(sql_stream_store_crypto, key_provider, Provider)` before the relup. A downgrade to 1.1.0 cannot read wrapped rows. The shipped file is `apps/sql_stream_store_crypto/src/sql_stream_store_crypto.appup`. Migration for 1.x callers is [CHANGELOG.md](CHANGELOG.md). SQLStreamStore SQL is not edited.
+2.1.1 is the release to use once it is tagged. Until then, 2.1.0 remains the approved release candidate. 2.0.0 must not be used and must not be published. The upgrade from 1.1.0 to 2.x is major, and no 2.x package is on Hex yet. The store callback is `{update, sql_stream_store_crypto_store, {advanced, []}, DepMods}`, and `sql_stream_store_crypto_local_key` is loaded before that update. A relup from 1.1.0 does not invent a provider. Restart the wrapper with `key_provider` before appending, or set `application:set_env(sql_stream_store_crypto, key_provider, Provider)` before the relup. A downgrade to 1.1.0 cannot read wrapped rows. The shipped file is `apps/sql_stream_store_crypto/src/sql_stream_store_crypto.appup`. Migration for 1.x callers is [CHANGELOG.md](CHANGELOG.md). SQLStreamStore SQL is not edited.
 
 ```erlang
 %% src/sql_stream_store_crypto_sqlite.appup
-{"2.1.0",
- [{"2.0.0", []},
+{"2.1.1",
+ [{"2.1.0", []},
+  {"2.0.0", []},
   {"1.1.0", [
      {update, sql_stream_store_crypto_sqlite},
      {load_module, sql_stream_store_crypto_sqlite_sup}
  ]}],
- [{"2.0.0", []},
+ [{"2.1.0", []},
+  {"2.0.0", []},
   {"1.1.0", [
      {update, sql_stream_store_crypto_sqlite},
      {load_module, sql_stream_store_crypto_sqlite_sup}

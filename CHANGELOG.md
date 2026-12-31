@@ -1,5 +1,40 @@
 # Changelog
 
+## 2.1.1
+
+`sql_stream_store_crypto` and the dialect packages
+`sql_stream_store_crypto_postgres`, `sql_stream_store_crypto_mysql`,
+`sql_stream_store_crypto_mssql`, and `sql_stream_store_crypto_sqlite`
+are 2.1.1.
+
+**2.0.0 must not be used.** It was tagged and must not be published.
+The `v2.0.0` and `v2.1.0` tags stay where they are. 2.1.0 remains the
+approved release candidate until 2.1.1 is tagged. After that, publish
+2.1.1, not 2.0.0 and not 2.1.0.
+
+The upgrade from 1.1.0 to 2.x is a **major** upgrade. No 2.x package
+is on Hex yet. `start_link/2` requires `key_provider`. A 1.1.0 reader
+cannot read `wrapped = true`.
+
+### Fixes
+
+- Only the internal ids `$kek:`, `$bind:`, and `$strict` are reserved.
+  A 1.1.0 stream such as `$foo` stays readable, and `crypto_shred/2`
+  and `delete_stream` still work for that id.
+- The appup loads `sql_stream_store_crypto_local_key` before it updates
+  the store, and the store update names that module and
+  `sql_stream_store_crypto_keys` as dependencies. This covers the path
+  from 2.0.0 and from 2.1.0.
+- `sql_stream_store_crypto_local_key:start_link/1` returns
+  `{error, bad_options}` without the key bytes.
+- The local provider process is started by the caller and stays owned
+  by the caller. The crypto supervisor does not own it. Monitor the
+  pid if the caller must notice that the provider died.
+
+### Upgrade
+
+`.appup` upgrades from 2.1.0, from 2.0.0, and from 1.1.0.
+
 ## 2.1.0
 
 `sql_stream_store_crypto` and the dialect packages

@@ -8,6 +8,11 @@
 %%
 %% A 2.0.0 provider tuple whose state is still a map keeps working
 %% until that wrapper is restarted. New starts use a process.
+%%
+%% The caller starts this process and owns it. The crypto application
+%% supervisor does not. Monitor the pid if the caller must notice that
+%% the provider died. `stop/1` stops it. A bad start returns
+%% `{error, bad_options}` and does not include the key bytes.
 %% @end
 %%%-------------------------------------------------------------------
 
@@ -49,8 +54,8 @@ start_link(#{kid := Kid, key := Key} = Opts)
         {error, _} = Error ->
             Error
     end;
-start_link(Opts) ->
-    {error, {bad_options, Opts}}.
+start_link(_Opts) ->
+    {error, bad_options}.
 
 -spec stop(pid()) -> ok.
 stop(Pid) when is_pid(Pid) ->

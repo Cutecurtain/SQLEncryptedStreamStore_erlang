@@ -9,7 +9,7 @@ Shared design is [overview.md](overview.md). If this file disagrees with the ove
 ```erlang
 {deps, [
     {sql_stream_store_postgres, "1.1.0"},
-    {sql_stream_store_crypto_postgres, "2.1.0"}
+    {sql_stream_store_crypto_postgres, "2.1.1"}
 ]}.
 ```
 

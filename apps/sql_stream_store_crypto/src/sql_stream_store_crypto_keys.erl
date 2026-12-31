@@ -992,14 +992,20 @@ dek_map({error, _} = Error) ->
 dek_map(shredded) ->
     {error, shredded}.
 
-reserved(<<"$", _/binary>>) ->
+%% Only the rows this library writes for itself. A caller stream such
+%% as `$foo` is an ordinary stream and stays readable.
+reserved(<<"$kek:", _/binary>>) ->
+    true;
+reserved(<<"$bind:", _/binary>>) ->
+    true;
+reserved(<<"$strict">>) ->
     true;
 reserved(_) ->
     false.
 
-reserved_meta(<<"$kek:", _/binary>>) ->
-    false;
-reserved_meta(<<"$", _/binary>>) ->
+reserved_meta(<<"$bind:", _/binary>>) ->
+    true;
+reserved_meta(<<"$strict">>) ->
     true;
 reserved_meta(_) ->
     false.
