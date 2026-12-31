@@ -1,5 +1,47 @@
 # Changelog
 
+## 2.1.0
+
+`sql_stream_store_crypto` and the dialect packages
+`sql_stream_store_crypto_postgres`, `sql_stream_store_crypto_mysql`,
+`sql_stream_store_crypto_mssql`, and `sql_stream_store_crypto_sqlite`
+are 2.1.0.
+
+**2.0.0 must not be used.** It was tagged and must not be published.
+The `v2.0.0` tag stays where it is. Callers go from 1.1.0 to 2.1.0,
+or from a 2.0.0 node that was never published.
+
+### Fixes
+
+- Master key bytes stay in the local provider process. Store and
+  provider `format_status` hide `key_provider`, `group_for`, `binds`,
+  and key bytes from `sys:get_status` and crash reports.
+- `crypto_shred/2`, `delete_original/2`, and other public calls reject
+  a stream id that starts with `$`, including `$kek:`. Group shred
+  still deletes the group row.
+- `bind_stream/3` writes the stream-to-group binding in
+  `stream_encryption_keys` as a `$bind:` row. A restart keeps the
+  group wrap, so `crypto_shred_group/2` still covers that stream.
+  The bind row is deleted with the stream key. SQL files in
+  SQLStreamStore are not changed.
+- `{bad_key_row, ...}` no longer carries key material.
+- `enable_strict/1` is opt-in. After it, a `wrapped = false` 32-byte
+  row returns `{error, unwrapped_key_rejected}`. Call it after
+  `migrate_keys/1`.
+
+### Upgrade
+
+`.appup` upgrades from 2.0.0 and from 1.1.0.
+
+A relup from 1.1.0 still has no provider in the old process. Restart
+the wrapper with `key_provider` before appending. `code_change/3`
+uses `application:get_env(sql_stream_store_crypto, key_provider)` when
+that env is set. Without it, a new append returns
+`{error, key_provider_required}`.
+
+A downgrade to 1.1.0 cannot read wrapped rows. A 1.1.0 reader returns
+`{error, unsupported_algorithm}` for `wrapped = true`.
+
 ## 2.0.0
 
 `sql_stream_store_crypto` and the dialect packages

@@ -412,8 +412,8 @@ normalize_key_rows([Row | Rest], Acc) ->
                 {KeyBin, AlgBin, Flag} ->
                     normalize_key_rows(Rest, [[KeyBin, AlgBin, Flag] | Acc])
             end;
-        Other ->
-            {error, {bad_key_row, Other}}
+        _Other ->
+            {error, bad_key_row}
     end.
 
 generic_row(Row) ->

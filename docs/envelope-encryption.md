@@ -208,7 +208,7 @@ A backup that still contains the shredded row, or the group row, undoes shred on
 
 ## Hot upgrade
 
-1.1.0 is the boot version and has no `.appup`. 2.0.0 ships `.appup` from 1.1.0 for every changed application. 1.2.0 was not published.
+1.1.0 is the boot version and has no `.appup`. 2.1.0 ships `.appup` from 2.0.0 and from 1.1.0. 2.0.0 must not be used. 1.2.0 was not published.
 
 Store process state gains `key_provider`, `group_for`, and an ETS table for explicit binds. `code_change/3` fills defaults: no provider, no `group_for`, new bind table. That is `{update, sql_stream_store_crypto_store, {advanced, []}}`.
 
@@ -216,7 +216,9 @@ Changed plain modules are `{load_module, Mod}`. New modules are `{add_module, Mo
 
 SQL `persistent_term` is not cleared in `code_change`. Generation 2 misses the old term.
 
-A 1.1.0 process has no provider. After relup, `code_change/3` leaves `key_provider` undefined. Reads of old plaintext keys still work. A new append returns `{error, key_provider_required}`. Restart the wrapper with a provider before appending.
+A 1.1.0 process has no provider. After relup, `code_change/3` takes `key_provider` from `application:get_env(sql_stream_store_crypto, key_provider)` when that env is set. Otherwise it leaves `key_provider` undefined. Reads of old plaintext keys still work. A new append returns `{error, key_provider_required}`. Restart the wrapper with a provider before appending.
+
+A downgrade to 1.1.0 cannot read wrapped rows.
 
 SQLite adapter state does not change. Its appup updates the callback because the module list of the child names it only if that module changed. If only `priv/stream_encryption_keys.sql` changes, the SQLite application still bumps version so the new SQL is published, and the appup loads nothing extra if no `.erl` changed. If the adapter `.erl` is unchanged, `{load_module, sql_stream_store_crypto_keys}` is not in the SQLite appup; the common application owns that module.
 
@@ -254,7 +256,7 @@ Forget stays `crypto_shred/2`. Edge shred and central shred stay two calls. `cus
 ## Decisions Aron has made
 
 - A key provider is required. New stream keys are never stored in plaintext.
-- The crypto packages are 2.0.0.
+- The crypto packages are 2.1.0. 2.0.0 must not be used.
 
 ## Still open for the product
 
@@ -265,4 +267,4 @@ Forget stays `crypto_shred/2`. Edge shred and central shred stay two calls. `cus
 
 ## Version
 
-**2.0.0** for `sql_stream_store_crypto` and each dialect package in this repository. Appup from 1.1.0 is included.
+**2.1.0** for `sql_stream_store_crypto` and each dialect package in this repository. Appup from 2.0.0 and from 1.1.0 is included. 2.0.0 must not be used.

@@ -20,7 +20,8 @@
     ensure_group/2,
     crypto_shred_group/2,
     migrate_keys/1,
-    rotate_keys/1
+    rotate_keys/1,
+    enable_strict/1
 ]).
 
 -behaviour(application).
@@ -77,3 +78,7 @@ migrate_keys(Store) ->
 -spec rotate_keys(sql_stream_store:store()) -> {ok, map()} | {error, term()}.
 rotate_keys(Store) ->
     sql_stream_store_crypto_store:rotate_keys(Store).
+
+-spec enable_strict(sql_stream_store:store()) -> ok | {error, term()}.
+enable_strict(Store) ->
+    sql_stream_store_crypto_store:enable_strict(Store).

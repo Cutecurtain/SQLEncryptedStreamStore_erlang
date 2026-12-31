@@ -21,7 +21,11 @@
     rotate_keeps_plaintext/1,
     group_shred_hides_member_streams/1,
     stream_shred_keeps_sibling_under_group/1,
-    bind_does_not_infer_tenant_from_stream_id/1
+    bind_does_not_infer_tenant_from_stream_id/1,
+    reserved_id_cannot_shred_a_group/1,
+    bind_survives_restart/1,
+    strict_rejects_plaintext_rows/1,
+    bad_key_row_hides_material/1
 ]).
 
 all() ->
@@ -34,7 +38,11 @@ all() ->
         rotate_keeps_plaintext,
         group_shred_hides_member_streams,
         stream_shred_keeps_sibling_under_group,
-        bind_does_not_infer_tenant_from_stream_id
+        bind_does_not_infer_tenant_from_stream_id,
+        reserved_id_cannot_shred_a_group,
+        bind_survives_restart,
+        strict_rejects_plaintext_rows,
+        bad_key_row_hides_material
     ].
 
 init_per_testcase(start_without_provider_is_error, Config) ->
@@ -160,6 +168,69 @@ stream_shred_keeps_sibling_under_group(Config) ->
     [Message] = read_wrapped(Config, <<"b">>),
     PlainB = Message#stream_message.json_data.
 
+reserved_id_cannot_shred_a_group(Config) ->
+    Store = ?config(store, Config),
+    ok = sql_stream_store_crypto:ensure_group(Store, <<"tenant-a">>),
+    {error, {reserved_stream_id, <<"$kek:tenant-a">>}} =
+        sql_stream_store_crypto:crypto_shred(Store, <<"$kek:tenant-a">>),
+    {error, {reserved_stream_id, <<"$kek:tenant-a">>}} =
+        sql_stream_store_crypto_keys:delete_original(?config(keys, Config), <<"$kek:tenant-a">>),
+    {ok, [[_Material, _, true]]} =
+        sql_stream_store_crypto_keys_memory:select(tab(Config), <<"$kek:tenant-a">>).
+
+bind_survives_restart(Config) ->
+    Store = ?config(store, Config),
+    ok = sql_stream_store_crypto:bind_stream(Store, <<"a">>, <<"tenant-a">>),
+    ok = sql_stream_store:dispose(Store),
+    {ok, Inner} = sql_stream_store_crypto_fake:start(),
+    {ok, Store2} = sql_stream_store_crypto:start_link(
+        Inner,
+        (?config(provider_opts, Config))#{keys => ?config(keys, Config)}
+    ),
+    try
+        append_store(Store2, <<"a">>, <<"m1">>, marker(<<"bound">>)),
+        {ok, [[Material, _, true]]} =
+            sql_stream_store_crypto_keys_memory:select(tab(Config), <<"a">>),
+        {ok, #{group := <<"tenant-a">>}} = sql_stream_store_crypto_wrap:decode(Material),
+        ok = sql_stream_store_crypto:crypto_shred_group(Store2, <<"tenant-a">>),
+        {error, shredded} = sql_stream_store:read_stream_forwards(Store2, <<"a">>, 0, 10, true)
+    after
+        _ = sql_stream_store:dispose(Store2),
+        stop(Inner)
+    end.
+
+strict_rejects_plaintext_rows(Config) ->
+    Store = ?config(store, Config),
+    Dek = crypto:strong_rand_bytes(32),
+    ok = sql_stream_store_crypto_keys_memory:insert_row(
+        tab(Config), <<"legacy">>, Dek, <<"AES-256-GCM">>, false
+    ),
+    {ok, _} = sql_stream_store_crypto:migrate_keys(Store),
+    ok = sql_stream_store_crypto_keys_memory:insert_row(
+        tab(Config), <<"still-plain">>, Dek, <<"AES-256-GCM">>, false
+    ),
+    ok = sql_stream_store_crypto:enable_strict(Store),
+    {error, unwrapped_key_rejected} =
+        sql_stream_store_crypto_keys:read_key(
+            ?config(keys, Config),
+            <<"still-plain">>,
+            #{provider => maps:get(key_provider, ?config(provider_opts, Config))}
+        ).
+
+bad_key_row_hides_material(Config) ->
+    Secret = <<"SECRET-KEY-MATERIAL-MUST-NOT-LEAK">>,
+    ok = sql_stream_store_crypto_keys_memory:insert_row(
+        tab(Config), <<"bad">>, Secret, <<"AES-256-GCM">>, true
+    ),
+    Error = sql_stream_store_crypto_keys:read_key(
+        ?config(keys, Config),
+        <<"bad">>,
+        #{provider => maps:get(key_provider, ?config(provider_opts, Config))}
+    ),
+    {error, bad_key_row} = Error,
+    Text = lists:flatten(io_lib:format("~p", [Error])),
+    nomatch = string:find(Text, binary_to_list(Secret)).
+
 bind_does_not_infer_tenant_from_stream_id(Config) ->
     Store = ?config(store, Config),
     append(Config, <<"t/acme/ticket/1">>, <<"m1">>, marker(<<"tenant">>)),
@@ -195,8 +266,11 @@ stop(_) ->
     ok.
 
 append(Config, StreamId, MessageId, Data) ->
+    append_store(?config(store, Config), StreamId, MessageId, Data).
+
+append_store(Store, StreamId, MessageId, Data) ->
     {ok, #append_result{}} = sql_stream_store:append_to_stream(
-        ?config(store, Config),
+        Store,
         StreamId,
         -2,
         [message(MessageId, Data)]
