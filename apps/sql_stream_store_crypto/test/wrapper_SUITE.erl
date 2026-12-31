@@ -238,14 +238,14 @@ append_after_shred_old_event_unreadable_new_event_readable(Config) ->
     {ok, #read_stream_page{messages = [Message]}} =
         sql_stream_store:read_stream_forwards(Store, <<"s">>, 1, 1, true),
     New = Message#stream_message.json_data,
-    true = sql_stream_store_crypto_keys:read_key(?config(keys, Config), <<"s">>) =/= shredded.
+    true = read_dek(Config, <<"s">>) =/= shredded.
 
 delete_stream_removes_key(Config) ->
     Store = ?config(store, Config),
     append(Config, <<"s">>, <<"m1">>, <<"T">>, marker(<<"del">>), undefined),
-    {ok, #{}} = sql_stream_store_crypto_keys:read_key(?config(keys, Config), <<"s">>),
+    {ok, #{}} = read_dek(Config, <<"s">>),
     ok = sql_stream_store:delete_stream(Store, <<"s">>, -2),
-    shredded = sql_stream_store_crypto_keys:read_key(?config(keys, Config), <<"s">>).
+    shredded = read_dek(Config, <<"s">>).
 
 legacy_plaintext_passes_through(Config) ->
     Plain = <<"{\"data\":\"legacy\"}">>,
@@ -257,7 +257,7 @@ legacy_plaintext_passes_through(Config) ->
     ),
     [Message] = read_wrapped(Config, <<"s">>),
     Plain = Message#stream_message.json_data,
-    shredded = sql_stream_store_crypto_keys:read_key(?config(keys, Config), <<"s">>).
+    shredded = read_dek(Config, <<"s">>).
 
 tamper_is_decrypt_failed_not_shredded(Config) ->
     Plain = marker(<<"tamper">>),
@@ -276,8 +276,15 @@ tamper_is_decrypt_failed_not_shredded(Config) ->
 start_case(Config, Opts) ->
     {ok, Inner} = sql_stream_store_crypto_fake:start(),
     {ok, Keys} = sql_stream_store_crypto_keys_memory:start_link(),
-    {ok, Store} = sql_stream_store_crypto:start_link(Inner, Opts#{keys => Keys}),
-    [{inner, Inner}, {keys, Keys}, {store, Store} | Config].
+    {ok, Provider} = sql_stream_store_crypto_local_key:start_link(#{
+        kid => <<"test">>,
+        key => crypto:strong_rand_bytes(32)
+    }),
+    {ok, Store} = sql_stream_store_crypto:start_link(
+        Inner,
+        Opts#{keys => Keys, key_provider => Provider}
+    ),
+    [{inner, Inner}, {keys, Keys}, {store, Store}, {provider, Provider} | Config].
 
 stop({store, _Mod, Pid}) ->
     try gen_server:stop(Pid) of
@@ -304,6 +311,13 @@ message(Id, Type, Data, Meta) ->
         json_data = Data,
         json_metadata = Meta
     }.
+
+read_dek(Config, StreamId) ->
+    sql_stream_store_crypto_keys:read_key(
+        ?config(keys, Config),
+        StreamId,
+        #{provider => ?config(provider, Config)}
+    ).
 
 read_wrapped(Config, StreamId) ->
     {ok, #read_stream_page{status = success, messages = Messages}} =

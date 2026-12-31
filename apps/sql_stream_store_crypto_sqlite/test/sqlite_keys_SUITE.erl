@@ -105,10 +105,11 @@ set_stream_metadata_keeps_maxage(Config) ->
 get_or_create_twice_one_row(Config) ->
     Keys = ?config(keys, Config),
     StreamId = <<"orders">>,
+    Ctx = #{provider => ?config(provider, Config)},
     {ok, #{key_material := First, algorithm := <<"AES-256-GCM">>, wrapped := false}} =
-        sql_stream_store_crypto_keys:get_or_create(Keys, StreamId),
+        sql_stream_store_crypto_keys:get_or_create(Keys, StreamId, Ctx),
     {ok, #{key_material := Second, algorithm := <<"AES-256-GCM">>, wrapped := false}} =
-        sql_stream_store_crypto_keys:get_or_create(Keys, StreamId),
+        sql_stream_store_crypto_keys:get_or_create(Keys, StreamId, Ctx),
     true = is_binary(First),
     32 = byte_size(First),
     First = Second,
@@ -119,7 +120,9 @@ delete_stream_removes_key(Config) ->
     Keys = ?config(keys, Config),
     StreamId = <<"orders">>,
     ok = append(Config, StreamId, <<"00000000-0000-0000-0000-000000000004">>, marker(<<"del">>)),
-    {ok, #{key_material := Key}} = sql_stream_store_crypto_keys:read_key(Keys, StreamId),
+    {ok, #{key_material := Key}} = sql_stream_store_crypto_keys:read_key(
+        Keys, StreamId, #{provider => ?config(provider, Config)}
+    ),
     true = is_binary(Key),
     ok = sql_stream_store:delete_stream(Store, StreamId, ?EXPECTED_VERSION_ANY),
     [] = q(?config(path, Config),
@@ -173,14 +176,21 @@ start_case(Config, Ensure) ->
 finish_start(Config, Path, StorePid, Ensure) ->
     EventStore = sql_stream_store:store(sql_stream_store_sqlite_store, StorePid),
     {ok, Keys} = sql_stream_store_crypto_sqlite:start_link(#{file => list_to_binary(Path)}),
-    {ok, Store} = sql_stream_store_crypto:start_link(EventStore, #{keys => Keys}),
+    {ok, Provider} = sql_stream_store_crypto_local_key:start_link(#{
+        kid => <<"test">>,
+        key => crypto:strong_rand_bytes(32)
+    }),
+    {ok, Store} = sql_stream_store_crypto:start_link(
+        EventStore,
+        #{keys => Keys, key_provider => Provider}
+    ),
     case Ensure of
         true ->
             ok = sql_stream_store_crypto:ensure_schema(Store);
         false ->
             ok
     end,
-    [{path, Path}, {keys, Keys}, {store, Store} | Config].
+    [{path, Path}, {keys, Keys}, {store, Store}, {provider, Provider} | Config].
 
 append(Config, StreamId, MessageId, Plain) ->
     {ok, #append_result{}} = sql_stream_store:append_to_stream(

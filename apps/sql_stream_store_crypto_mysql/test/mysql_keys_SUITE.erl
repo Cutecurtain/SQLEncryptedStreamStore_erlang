@@ -115,11 +115,15 @@ start_fixture() ->
         Database = maps:get(database, Fixture),
         Connect = connect_fun(Database),
         {ok, Keys} = sql_stream_store_crypto_mysql:start_link(#{connect => Connect}),
+        {ok, Provider} = sql_stream_store_crypto_local_key:start_link(#{
+            kid => <<"test">>,
+            key => crypto:strong_rand_bytes(32)
+        }),
         {ok, Store} = sql_stream_store_crypto:start_link(
             maps:get(store, Fixture),
-            #{keys => Keys}
+            #{keys => Keys, key_provider => Provider}
         ),
-        {ok, [{fixture, Fixture}, {keys, Keys}, {store, Store}, {connect, Connect}]}
+        {ok, [{fixture, Fixture}, {keys, Keys}, {store, Store}, {connect, Connect}, {provider, Provider}]}
     catch
         Class:Reason:Stack ->
             _ = sql_stream_store_mysql_fixture:stop(Fixture),
@@ -184,8 +188,9 @@ set_stream_metadata_keeps_maxage(Config) ->
 get_or_create_twice_one_row(Config) ->
     ok = ensure(Config),
     StreamId = <<"one-key">>,
-    {ok, First} = sql_stream_store_crypto_keys:get_or_create(?config(keys, Config), StreamId),
-    {ok, Second} = sql_stream_store_crypto_keys:get_or_create(?config(keys, Config), StreamId),
+    Ctx = #{provider => ?config(provider, Config)},
+    {ok, First} = sql_stream_store_crypto_keys:get_or_create(?config(keys, Config), StreamId, Ctx),
+    {ok, Second} = sql_stream_store_crypto_keys:get_or_create(?config(keys, Config), StreamId, Ctx),
     Key = maps:get(key_material, First),
     Key = maps:get(key_material, Second),
     <<"AES-256-GCM">> = maps:get(algorithm, First),

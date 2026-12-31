@@ -52,3 +52,15 @@ DELETE FROM stream_encryption_keys WHERE id_hash = UNHEX(SHA2(?, 256));
 
 -- op: delete_internal
 DELETE FROM stream_encryption_keys WHERE stream_id_internal = ?;
+
+-- op: update_key
+-- Placeholders follow statement order: key, algorithm, wrapped, id.
+UPDATE stream_encryption_keys
+SET key_material = ?,
+    algorithm = ?,
+    wrapped = ?
+WHERE id_hash = UNHEX(SHA2(?, 256));
+
+-- op: list_keys
+SELECT id_original, key_material, algorithm, wrapped
+FROM stream_encryption_keys;

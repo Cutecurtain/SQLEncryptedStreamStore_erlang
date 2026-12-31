@@ -315,7 +315,15 @@ wrap(mssql, Fixture) ->
     wrap_store(maps:get(store, Fixture), Keys).
 
 wrap_store(EventStore, Keys) ->
-    case sql_stream_store_crypto:start_link(EventStore, #{keys => Keys, dispose_inner => false}) of
+    {ok, Provider} = sql_stream_store_crypto_local_key:start_link(#{
+        kid => <<"test">>,
+        key => crypto:strong_rand_bytes(32)
+    }),
+    case sql_stream_store_crypto:start_link(EventStore, #{
+        keys => Keys,
+        key_provider => Provider,
+        dispose_inner => false
+    }) of
         {ok, Store} ->
             case sql_stream_store_crypto:ensure_schema(Store) of
                 ok ->

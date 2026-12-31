@@ -10,7 +10,7 @@ This comes in with whichever crypto package you depend on. You do not usually li
 
 ```erlang
 {deps, [
-    {sql_stream_store_crypto, "1.1.0"}
+    {sql_stream_store_crypto, "2.0.0"}
 ]}.
 ```
 
@@ -23,7 +23,14 @@ Start the store you already use, start the matching key adapter, then wrap. Afte
 ```erlang
 -include_lib("sql_stream_store_common/include/sql_stream_store.hrl").
 
-{ok, Store} = sql_stream_store_crypto:start_link(EventStore, #{keys => Keys}),
+{ok, Provider} = sql_stream_store_crypto_local_key:start_link(#{
+    kid => <<"local-1">>,
+    key => MasterKey32
+}),
+{ok, Store} = sql_stream_store_crypto:start_link(EventStore, #{
+    keys => Keys,
+    key_provider => Provider
+}),
 ok = sql_stream_store_crypto:ensure_schema(Store),
 
 {ok, #append_result{}} = sql_stream_store:append_to_stream(

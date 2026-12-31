@@ -38,3 +38,14 @@ DELETE FROM __schema__.stream_encryption_keys WHERE id_original = $1;
 
 -- op: delete_internal
 DELETE FROM __schema__.stream_encryption_keys WHERE stream_id_internal = $1;
+
+-- op: update_key
+UPDATE __schema__.stream_encryption_keys
+SET key_material = $1,
+    algorithm = $2,
+    wrapped = ($3 <> 0)
+WHERE id_original = $4;
+
+-- op: list_keys
+SELECT id_original, key_material, algorithm, wrapped
+FROM __schema__.stream_encryption_keys;

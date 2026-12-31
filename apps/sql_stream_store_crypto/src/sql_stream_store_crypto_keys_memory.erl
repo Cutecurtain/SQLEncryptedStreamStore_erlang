@@ -16,6 +16,9 @@
     start_link/1,
     ensure_schema/1,
     insert_new/3,
+    insert_row/5,
+    update_row/5,
+    list_rows/1,
     select/2,
     link_internal/2,
     delete_original/2,
@@ -43,13 +46,34 @@ ensure_schema(_Tab) ->
 %% `duplicate` is the unique-violation atom. A lost race selects.
 -spec insert_new(ets:tid(), binary(), binary()) -> ok | duplicate.
 insert_new(Tab, Id, Key) when is_binary(Id), is_binary(Key) ->
-    Row = {Id, Key, ?ALG, false, undefined},
+    insert_row(Tab, Id, Key, ?ALG, false).
+
+-spec insert_row(ets:tid(), binary(), binary(), binary(), boolean()) -> ok | duplicate.
+insert_row(Tab, Id, Key, Alg, Wrapped)
+    when is_binary(Id), is_binary(Key), is_binary(Alg), is_boolean(Wrapped) ->
+    Row = {Id, Key, Alg, Wrapped, undefined},
     case ets:insert_new(Tab, Row) of
         true ->
             ok;
         false ->
             duplicate
     end.
+
+-spec update_row(ets:tid(), binary(), binary(), binary(), boolean()) -> ok.
+update_row(Tab, Id, Key, Alg, Wrapped)
+    when is_binary(Id), is_binary(Key), is_binary(Alg), is_boolean(Wrapped) ->
+    case ets:lookup(Tab, Id) of
+        [{Id, _Old, _Alg, _Wrapped, Internal}] ->
+            ets:insert(Tab, {Id, Key, Alg, Wrapped, Internal}),
+            ok;
+        [] ->
+            ok
+    end.
+
+-spec list_rows(ets:tid()) -> {ok, [[binary() | boolean()]]}.
+list_rows(Tab) ->
+    Rows = ets:tab2list(Tab),
+    {ok, [[Id, Key, Alg, Wrapped] || {Id, Key, Alg, Wrapped, _Internal} <- Rows]}.
 
 %% `{ok, []}` is no row. This module does not return `shredded`.
 -spec select(ets:tid(), binary()) -> {ok, [[binary() | boolean()]]}.

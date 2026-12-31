@@ -142,7 +142,8 @@ text_id(Params) ->
 
 is_select_key(Sql) ->
     binary:match(Sql, <<"SELECT key_material">>) =/= nomatch andalso
-        binary:match(Sql, <<"wrapped">>) =/= nomatch.
+        binary:match(Sql, <<"wrapped">>) =/= nomatch andalso
+        binary:match(Sql, <<"SELECT id_original">>) =:= nomatch.
 
 normalize_rows(Sql, Rows) ->
     case is_select_key(Sql) of

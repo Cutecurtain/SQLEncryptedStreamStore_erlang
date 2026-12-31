@@ -15,7 +15,12 @@
     start_link/2,
     ensure_schema/1,
     crypto_shred/2,
-    crypto_shred_internal/2
+    crypto_shred_internal/2,
+    bind_stream/3,
+    ensure_group/2,
+    crypto_shred_group/2,
+    migrate_keys/1,
+    rotate_keys/1
 ]).
 
 -behaviour(application).
@@ -52,3 +57,23 @@ crypto_shred(Store, StreamId) ->
 -spec crypto_shred_internal(sql_stream_store:store(), integer()) -> ok | {error, term()}.
 crypto_shred_internal(Store, IdInternal) ->
     sql_stream_store_crypto_store:crypto_shred_internal(Store, IdInternal).
+
+-spec bind_stream(sql_stream_store:store(), binary(), binary()) -> ok | {error, term()}.
+bind_stream(Store, StreamId, GroupId) ->
+    sql_stream_store_crypto_store:bind_stream(Store, StreamId, GroupId).
+
+-spec ensure_group(sql_stream_store:store(), binary()) -> ok | {error, term()}.
+ensure_group(Store, GroupId) ->
+    sql_stream_store_crypto_store:ensure_group(Store, GroupId).
+
+-spec crypto_shred_group(sql_stream_store:store(), binary()) -> ok | {error, term()}.
+crypto_shred_group(Store, GroupId) ->
+    sql_stream_store_crypto_store:crypto_shred_group(Store, GroupId).
+
+-spec migrate_keys(sql_stream_store:store()) -> {ok, map()} | {error, term()}.
+migrate_keys(Store) ->
+    sql_stream_store_crypto_store:migrate_keys(Store).
+
+-spec rotate_keys(sql_stream_store:store()) -> {ok, map()} | {error, term()}.
+rotate_keys(Store) ->
+    sql_stream_store_crypto_store:rotate_keys(Store).

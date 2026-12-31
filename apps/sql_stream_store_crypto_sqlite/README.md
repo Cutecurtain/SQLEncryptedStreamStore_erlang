@@ -9,7 +9,7 @@ The adapter opens its own connection. It does not take the store's. Two processe
 ```erlang
 {deps, [
     {sql_stream_store_sqlite, "1.1.0"},
-    {sql_stream_store_crypto_sqlite, "1.1.0"}
+    {sql_stream_store_crypto_sqlite, "2.0.0"}
 ]}.
 ```
 
@@ -34,7 +34,14 @@ ok = sql_stream_store_sqlite_store:create_schema_if_not_exists(Pid),
 EventStore = sql_stream_store:store(sql_stream_store_sqlite_store, Pid),
 
 {ok, Keys} = sql_stream_store_crypto_sqlite:start_link(#{file => File}),
-{ok, Store} = sql_stream_store_crypto:start_link(EventStore, #{keys => Keys}),
+{ok, Provider} = sql_stream_store_crypto_local_key:start_link(#{
+    kid => <<"local-1">>,
+    key => MasterKey32
+}),
+{ok, Store} = sql_stream_store_crypto:start_link(EventStore, #{
+    keys => Keys,
+    key_provider => Provider
+}),
 ok = sql_stream_store_crypto:ensure_schema(Store).
 ```
 
