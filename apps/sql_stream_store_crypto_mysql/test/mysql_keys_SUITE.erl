@@ -62,8 +62,10 @@ init_per_suite(Config) ->
         {Owner, {ok, Extra}} ->
             [{owner, Owner} | Extra] ++ Config;
         {Owner, {error, Reason}} ->
+            sql_stream_store_mysql_container:remove_if_used(),
             ct:fail(Reason)
     after 120000 ->
+        sql_stream_store_mysql_container:remove_if_used(),
         ct:fail(fixture_timeout)
     end.
 

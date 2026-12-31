@@ -27,7 +27,7 @@ A caller lists the store they already use and the matching crypto package:
 ```erlang
 {deps, [
     {sql_stream_store_postgres, "1.1.0"},
-    {sql_stream_store_crypto_postgres, "2.0.0"}
+    {sql_stream_store_crypto_postgres, "2.1.0"}
 ]}.
 ```
 
@@ -89,7 +89,7 @@ A dialect module does not encrypt, does not touch `#stream_message{}`, and does 
 
 ## Public API
 
-2.0.0 requires a key provider. `ensure_schema/1`, `crypto_shred/2`, and `crypto_shred_internal/2` keep their meaning.
+2.1.0 requires a key provider. `ensure_schema/1`, `crypto_shred/2`, and `crypto_shred_internal/2` keep their meaning.
 
 ```erlang
 {ok, Provider} = sql_stream_store_crypto_local_key:start_link(#{
@@ -300,7 +300,7 @@ Full-payload JSON envelope, not field-level encryption:
 - Encrypting `MetaJson`.
 - Blocking append after shred.
 - A DEK cache.
-- A KEM wrap, a NIF, or a cloud KMS adapter. The local key provider and the wrap behaviour are in 2.0.0.
+- A KEM wrap, a NIF, or a cloud KMS adapter. The local key provider and the wrap behaviour are in 2.1.0.
 - A HAL route, or a `sql_stream_store_crypto_hal` application.
 - Rewriting historical plaintext. It passes through.
 - A package that depends on every dialect.
