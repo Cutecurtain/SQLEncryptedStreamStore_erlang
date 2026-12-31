@@ -18,13 +18,15 @@ all() ->
     ].
 
 appup_upgrades_from_1_1_0(_Config) ->
-    Ebin = filename:dirname(code:which(sql_stream_store_crypto)),
-    Candidates = [
-        filename:join(Ebin, "sql_stream_store_crypto.appup"),
-        filename:join([Ebin, "..", "..", "..", "..", "apps", "sql_stream_store_crypto", "src", "sql_stream_store_crypto.appup"]),
-        "/workspace/apps/sql_stream_store_crypto/src/sql_stream_store_crypto.appup"
-    ],
-    File = hd([P || P <- Candidates, filelib:is_file(P)]),
+    %% rebar3 does not copy .appup into ebin. The published file lives
+    %% in src, beside the .app.src. code:lib_dir is the application
+    %% root in the test build, which contains that src directory.
+    File = filename:join([
+        code:lib_dir(sql_stream_store_crypto),
+        "src",
+        "sql_stream_store_crypto.appup"
+    ]),
+    true = filelib:is_file(File),
     {ok, [{Vsn, Up, Down}]} = file:consult(File),
     "1.2.0" = Vsn,
     [{"1.1.0", Instructions}] = Up,
