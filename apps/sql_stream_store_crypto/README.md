@@ -10,7 +10,7 @@ This comes in with whichever crypto package you depend on. You do not usually li
 
 ```erlang
 {deps, [
-    {sql_stream_store_crypto, "2.1.1"}
+    {sql_stream_store_crypto, "2.1.2"}
 ]}.
 ```
 

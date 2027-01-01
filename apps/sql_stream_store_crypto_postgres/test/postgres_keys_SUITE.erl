@@ -60,7 +60,7 @@ init_per_suite(Config) ->
     Config.
 
 end_per_suite(_Config) ->
-    sql_stream_store_postgres_container:remove_if_used().
+    remove_postgres_container().
 
 init_per_testcase(ensure_schema_twice, Config) ->
     start(Config, false);
@@ -69,7 +69,7 @@ init_per_testcase(_Case, Config) ->
 
 end_per_testcase(_Case, Config) ->
     stop_store(?config(store, Config)),
-    ok = sql_stream_store_postgres_fixture:stop(?config(fixture, Config)),
+    stop_fixture(?config(fixture, Config)),
     ok.
 
 ensure_schema_twice(Config) ->
@@ -194,9 +194,28 @@ start(Config, Ensure) ->
         started(Config, Fixture, Ensure)
     catch
         Class:Reason:Stack ->
-            _ = sql_stream_store_postgres_fixture:stop(Fixture),
+            stop_fixture(Fixture),
+            remove_postgres_container(),
             erlang:raise(Class, Reason, Stack)
     end.
+
+stop_fixture(undefined) ->
+    ok;
+stop_fixture(Fixture) ->
+    try sql_stream_store_postgres_fixture:stop(Fixture) of
+        _ -> ok
+    catch
+        _:_ -> ok
+    end.
+
+remove_postgres_container() ->
+    try sql_stream_store_postgres_container:remove_if_used() of
+        _ -> ok
+    catch
+        _:_ -> ok
+    end,
+    os:cmd("docker rm -f sql-stream-store-tests-postgres >/dev/null 2>&1"),
+    ok.
 
 started(Config, Fixture, Ensure) ->
     Database = maps:get(database, Fixture),

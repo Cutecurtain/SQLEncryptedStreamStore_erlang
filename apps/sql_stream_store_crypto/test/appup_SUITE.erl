@@ -1,5 +1,5 @@
 %%%-------------------------------------------------------------------
-%% @doc The 2.1.1 appup upgrades from 2.1.0, 2.0.0, and 1.1.0.
+%% @doc The 2.1.2 appup upgrades from 2.1.1, 2.1.0, 2.0.0, and 1.1.0.
 %% local_key is loaded before the store is updated, and the store
 %% update names those modules as DepMods.
 %% @end
@@ -34,7 +34,9 @@ appup_loads_local_key_before_store(_Config) ->
     ]),
     true = filelib:is_file(File),
     {ok, [{Vsn, Up, Down}]} = file:consult(File),
-    "2.1.1" = Vsn,
+    "2.1.2" = Vsn,
+    {_, []} = lists:keyfind("2.1.1", 1, Up),
+    {_, []} = lists:keyfind("2.1.1", 1, Down),
     lists:foreach(
         fun(From) ->
             {_, Instructions} = lists:keyfind(From, 1, Up),

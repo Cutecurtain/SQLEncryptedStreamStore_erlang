@@ -181,7 +181,7 @@ ok = sql_stream_store_crypto:crypto_shred_group(Store, GroupId).
 
 The upgrade from 1.1.0 to 2.x is major. No 2.x package is on Hex yet.
 
-1. Move every reader to 2.1.1 before any 2.1.1 writer appends. A 1.1.0 reader that sees `wrapped = true` returns `{error, unsupported_algorithm}`.
+1. Move every reader to 2.1.2 before any 2.1.2 writer appends. A 1.1.0 reader that sees `wrapped = true` returns `{error, unsupported_algorithm}`.
 2. Start each wrapper with `key_provider`. New streams are wrapped. Old `wrapped = false` rows still decrypt.
 3. Call `migrate_keys/1` until no plaintext stream key remains. After that, a database or backup without the master key cannot decrypt.
 4. Optional: `bind_stream` / `group_for`, then `migrate_keys` again so existing DEKs sit under the group.
@@ -214,7 +214,7 @@ A backup that still contains the shredded row, or the group row, undoes shred on
 
 ## Hot upgrade
 
-1.1.0 is the boot version and has no `.appup`. 2.1.1 ships `.appup` from 2.0.0 and from 1.1.0. 2.0.0 must not be used. 1.2.0 was not published.
+1.1.0 is the boot version and has no `.appup`. 2.1.2 ships `.appup` from 2.1.1, from 2.1.0, from 2.0.0, and from 1.1.0. 2.0.0 must not be used. 1.2.0 was not published.
 
 Store process state gains `key_provider`, `group_for`, and an ETS table for explicit binds. `code_change/3` fills defaults: no provider, no `group_for`, new bind table. That is `{update, sql_stream_store_crypto_store, {advanced, []}}`.
 
@@ -225,6 +225,8 @@ SQL `persistent_term` is not cleared in `code_change`. Generation 2 misses the o
 A 1.1.0 process has no provider. After relup, `code_change/3` takes `key_provider` from `application:get_env(sql_stream_store_crypto, key_provider)` when that env is set. Otherwise it leaves `key_provider` undefined. Reads of old plaintext keys still work. A new append returns `{error, key_provider_required}`. Restart the wrapper with a provider before appending.
 
 A downgrade to 1.1.0 cannot read wrapped rows.
+
+A `$` stream created under 2.1.1 cannot be read after a downgrade to 2.1.0. 2.1.1 and 2.1.2 reserve only `$kek:`, `$bind:`, and `$strict`, so a caller stream such as `$foo` is readable there. 2.1.0 treats every id that starts with `$` as reserved. After that downgrade, `read_key` returns `{error, {reserved_stream_id, Id}}` and the stream read fails. Do not downgrade to 2.1.0 if any such stream exists.
 
 SQLite adapter state does not change. Its appup updates the callback because the module list of the child names it only if that module changed. If only `priv/stream_encryption_keys.sql` changes, the SQLite application still bumps version so the new SQL is published, and the appup loads nothing extra if no `.erl` changed. If the adapter `.erl` is unchanged, `{load_module, sql_stream_store_crypto_keys}` is not in the SQLite appup; the common application owns that module.
 
@@ -262,7 +264,7 @@ Forget stays `crypto_shred/2`. Edge shred and central shred stay two calls. `cus
 ## Decisions Aron has made
 
 - A key provider is required. New stream keys are never stored in plaintext.
-- The crypto packages are 2.1.1. 2.0.0 must not be used.
+- The crypto packages are 2.1.2. 2.0.0 must not be used.
 
 ## Still open for the product
 
@@ -273,4 +275,4 @@ Forget stays `crypto_shred/2`. Edge shred and central shred stay two calls. `cus
 
 ## Version
 
-**2.1.1** for `sql_stream_store_crypto` and each dialect package in this repository. Appup from 2.1.0, from 2.0.0, and from 1.1.0 is included. 2.0.0 must not be used. The upgrade from 1.1.0 to 2.x is major, and no 2.x package is on Hex yet.
+**2.1.2** for `sql_stream_store_crypto` and each dialect package in this repository. Appup from 2.1.1, from 2.1.0, from 2.0.0, and from 1.1.0 is included. 2.0.0 must not be used. The upgrade from 1.1.0 to 2.x is major, and no 2.x package is on Hex yet.

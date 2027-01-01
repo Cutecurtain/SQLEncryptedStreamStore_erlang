@@ -1,11 +1,13 @@
-{"2.1.1",
- [{"2.1.0", []},
+{"2.1.2",
+ [{"2.1.1", []},
+  {"2.1.0", []},
   {"2.0.0", []},
   {"1.1.0", [
      {update, sql_stream_store_crypto_sqlite},
      {load_module, sql_stream_store_crypto_sqlite_sup}
  ]}],
- [{"2.1.0", []},
+ [{"2.1.1", []},
+  {"2.1.0", []},
   {"2.0.0", []},
   {"1.1.0", [
      {update, sql_stream_store_crypto_sqlite},

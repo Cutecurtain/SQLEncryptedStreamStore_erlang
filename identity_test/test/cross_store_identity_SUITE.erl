@@ -41,16 +41,20 @@ end_per_suite(Config) ->
     Config.
 
 same_plaintext_on_every_store(_Config) ->
-    case start_stores() of
-        {ok, Stores} ->
-            try
-                compare_stores(Stores)
-            after
-                stop_stores(Stores)
-            end;
-        {error, Started, Reason} ->
-            stop_stores(Started),
-            ct:fail({store_start, Reason})
+    try
+        case start_stores() of
+            {ok, Stores} ->
+                try
+                    compare_stores(Stores)
+                after
+                    stop_stores(Stores)
+                end;
+            {error, Started, Reason} ->
+                stop_stores(Started),
+                ct:fail({store_start, Reason})
+        end
+    after
+        remove_containers()
     end.
 
 compare_stores(Stores) ->
@@ -414,4 +418,11 @@ remove_containers() ->
             sql_stream_store_mysql_container,
             sql_stream_store_mssql_container
         ]
-    ).
+    ),
+    os:cmd(
+        "docker rm -f sql-stream-store-tests-postgres "
+        "sql-stream-store-tests-mysql "
+        "sql-stream-store-tests-mssql "
+        ">/dev/null 2>&1"
+    ),
+    ok.

@@ -62,10 +62,10 @@ init_per_suite(Config) ->
         {Owner, {ok, Extra}} ->
             [{owner, Owner} | Extra] ++ Config;
         {Owner, {error, Reason}} ->
-            sql_stream_store_mysql_container:remove_if_used(),
+            remove_mysql_container(),
             ct:fail(Reason)
     after 120000 ->
-        sql_stream_store_mysql_container:remove_if_used(),
+        remove_mysql_container(),
         ct:fail(fixture_timeout)
     end.
 
@@ -84,7 +84,16 @@ end_per_suite(Config) ->
             Owner ! stop,
             ok
     end,
-    sql_stream_store_mysql_container:remove_if_used().
+    remove_mysql_container().
+
+remove_mysql_container() ->
+    try sql_stream_store_mysql_container:remove_if_used() of
+        _ -> ok
+    catch
+        _:_ -> ok
+    end,
+    os:cmd("docker rm -f sql-stream-store-tests-mysql >/dev/null 2>&1"),
+    ok.
 
 owner_loop(Parent) ->
     Result = try start_fixture() of
@@ -129,6 +138,7 @@ start_fixture() ->
     catch
         Class:Reason:Stack ->
             _ = sql_stream_store_mysql_fixture:stop(Fixture),
+            remove_mysql_container(),
             erlang:raise(Class, Reason, Stack)
     end.
 

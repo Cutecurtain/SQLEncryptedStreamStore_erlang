@@ -56,7 +56,7 @@ That compiles every application. It does not fetch a driver. Do not run the test
 
 Each application is tested from its own directory. `script/ci` does that. GitHub runs it on a push or a pull request to `main`. A change that only updates a version runs that application's suite. A common version runs every application. Any other diff runs every suite.
 
-Postgres, MySQL, and SQL Server need Docker. SQL Server also needs ODBC Driver 18. A missing Docker daemon is a report, not a skipped assertion. Each suite removes the container it used. SQLite does not start one.
+Postgres, MySQL, and SQL Server need Docker. SQL Server also needs ODBC Driver 18. A missing Docker daemon is a report, not a skipped assertion. Each suite removes the container it used, including when the suite fails. `script/ci` removes the same containers on exit, including when the run is killed. SQLite does not start one.
 
 Until `sql_stream_store_crypto` is on Hex, a dialect test needs a checkout. `script/ci` creates it. Fixture modules are not published. The suite symlinks the sibling fixture. Do not copy it. Do not modify `../SQLStreamStore_erlang`.
 
@@ -105,18 +105,20 @@ A state change is `{update, Mod, {advanced, Extra}}` and a real `code_change/3`.
 
 A crypto appup cannot name a SQLStreamStore module. If `sql_stream_store_common` changes, suspend these callbacks in the same relup before those modules load, or the purge kills a process that is inside them.
 
-2.1.1 is the release to use once it is tagged. Until then, 2.1.0 remains the approved release candidate. 2.0.0 must not be used and must not be published. The upgrade from 1.1.0 to 2.x is major, and no 2.x package is on Hex yet. The store callback is `{update, sql_stream_store_crypto_store, {advanced, []}, DepMods}`, and `sql_stream_store_crypto_local_key` is loaded before that update. A relup from 1.1.0 does not invent a provider. Restart the wrapper with `key_provider` before appending, or set `application:set_env(sql_stream_store_crypto, key_provider, Provider)` before the relup. A downgrade to 1.1.0 cannot read wrapped rows. The shipped file is `apps/sql_stream_store_crypto/src/sql_stream_store_crypto.appup`. Migration for 1.x callers is [CHANGELOG.md](CHANGELOG.md). SQLStreamStore SQL is not edited.
+2.1.2 is the version in this tree. 2.1.1 is tagged. 2.0.0 must not be used and must not be published. The upgrade from 1.1.0 to 2.x is major, and no 2.x package is on Hex yet. The store callback is `{update, sql_stream_store_crypto_store, {advanced, []}, DepMods}`, and `sql_stream_store_crypto_local_key` is loaded before that update. A relup from 1.1.0 does not invent a provider. Restart the wrapper with `key_provider` before appending, or set `application:set_env(sql_stream_store_crypto, key_provider, Provider)` before the relup. A downgrade to 1.1.0 cannot read wrapped rows. A `$` stream created under 2.1.1 cannot be read after a downgrade to 2.1.0: 2.1.0 treats every id that starts with `$` as reserved, and `read_key` returns `{error, {reserved_stream_id, Id}}`. The shipped file is `apps/sql_stream_store_crypto/src/sql_stream_store_crypto.appup`. Migration for 1.x callers is [CHANGELOG.md](CHANGELOG.md). SQLStreamStore SQL is not edited.
 
 ```erlang
 %% src/sql_stream_store_crypto_sqlite.appup
-{"2.1.1",
- [{"2.1.0", []},
+{"2.1.2",
+ [{"2.1.1", []},
+  {"2.1.0", []},
   {"2.0.0", []},
   {"1.1.0", [
      {update, sql_stream_store_crypto_sqlite},
      {load_module, sql_stream_store_crypto_sqlite_sup}
  ]}],
- [{"2.1.0", []},
+ [{"2.1.1", []},
+  {"2.1.0", []},
   {"2.0.0", []},
   {"1.1.0", [
      {update, sql_stream_store_crypto_sqlite},
