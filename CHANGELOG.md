@@ -1,5 +1,41 @@
 # Changelog
 
+## 2.1.2
+
+`sql_stream_store_crypto` and the dialect packages
+`sql_stream_store_crypto_postgres`, `sql_stream_store_crypto_mysql`,
+`sql_stream_store_crypto_mssql`, and `sql_stream_store_crypto_sqlite`
+are 2.1.2.
+
+**2.0.0 must not be used.** It was tagged and must not be published.
+The `v2.0.0`, `v2.1.0`, and `v2.1.1` tags stay where they are.
+This tree is 2.1.2. It is not tagged here and it is not published
+from this change.
+
+A stream whose id starts with `$`, such as `$foo`, can be created
+and read on 2.1.1 and on 2.1.2. Only `$kek:`, `$bind:`, and
+`$strict` are reserved. **A `$` stream created under 2.1.1 cannot
+be read after a downgrade to 2.1.0.** 2.1.0 treats every id that
+starts with `$` as reserved. `read_key` then returns
+`{error, {reserved_stream_id, Id}}`, and a stream read of that
+envelope fails with the same error. Stay on 2.1.1 or later if any
+such stream exists.
+
+### Tests and CI
+
+- Crash tests raise inside the store and provider callbacks, wait
+  for the DOWN message and for the logger handler, and check that
+  the captured report does not contain the master key.
+- Dialect suites and `script/ci` remove Postgres, MySQL, and SQL
+  Server test containers even when a suite fails or the run is
+  killed.
+
+### Upgrade
+
+`.appup` upgrades from 2.1.1, from 2.1.0, from 2.0.0, and from
+1.1.0. The 2.1.1 path loads no module: this release does not change
+running modules or process state.
+
 ## 2.1.1
 
 `sql_stream_store_crypto` and the dialect packages

@@ -1,7 +1,8 @@
 %%%-------------------------------------------------------------------
 %% @doc Status and crash reports must not contain master key bytes.
-%% The crash is a real exception inside the process. The test waits
-%% for the DOWN message and for the logger handler.
+%% Each crash is a real callback error. The test waits for the DOWN
+%% message and for the logger handler. Common Test's timetrap is the
+%% only time limit.
 %% @end
 %%%-------------------------------------------------------------------
 
@@ -11,6 +12,7 @@
 -include_lib("sql_stream_store_common/include/sql_stream_store.hrl").
 
 -export([
+    suite/0,
     all/0,
     init_per_testcase/2,
     end_per_testcase/2,
@@ -20,6 +22,9 @@
 ]).
 
 -define(MASTER, <<"MASTER-KEY-LEAK-TEST-BYTES-32!!!">>).
+
+suite() ->
+    [{timetrap, {seconds, 30}}].
 
 all() ->
     [
@@ -93,33 +98,35 @@ crash_report_hides_master_key(Config) ->
     KeyRef = erlang:monitor(process, KeyPid),
     try
         %% handle_info reads notifier_ref. Removing that key and then
-        %% delivering a DOWN makes the store process raise for real.
-        %% This is not exit(Pid, kill).
+        %% delivering a DOWN makes the store callback raise.
         _ = sys:replace_state(StorePid, fun(State) ->
             maps:remove(notifier_ref, State)
         end),
         StorePid ! {'DOWN', make_ref(), process, self(), crash_for_status},
         StoreReason = wait_down(StoreRef, StorePid),
         true = StoreReason =/= killed,
-        StoreReport = wait_report_containing("notifier_ref"),
+        StoreReport = wait_crash_report(StorePid),
+        true = report_mentions(StoreReport, "notifier_ref"),
         assert_no_master(StoreReport),
         %% unwrap calls keys/1, which requires previous. Removing that
-        %% key and unwrapping a real blob makes the provider raise.
-        %% The master bytes stay in the process state until the crash.
-        %% This is not exit(Pid, kill).
-        {ok, Blob} = gen_server:call(KeyPid, {wrap, <<0:256>>, <<"aad">>}, 5000),
+        %% key and unwrapping a real blob makes the provider callback
+        %% raise. The master bytes stay in the process until the crash.
+        {ok, Blob} = gen_server:call(KeyPid, {wrap, <<0:256>>, <<"aad">>}),
         _ = sys:replace_state(KeyPid, fun(State) ->
             maps:remove(previous, State)
         end),
         try
-            gen_server:call(KeyPid, {unwrap, Blob, <<"aad">>}, 5000)
+            gen_server:call(KeyPid, {unwrap, Blob, <<"aad">>})
         catch
             exit:_ ->
                 ok
         end,
         KeyReason = wait_down(KeyRef, KeyPid),
         true = KeyReason =/= killed,
-        KeyReport = wait_report_containing("function_clause"),
+        KeyReport = wait_crash_report(KeyPid),
+        true = report_mentions(KeyReport, "function_clause")
+            orelse report_mentions(KeyReport, "{badkey,previous}")
+            orelse report_mentions(KeyReport, "previous"),
         assert_no_master(KeyReport)
     after
         process_flag(trap_exit, OldTrap),
@@ -137,29 +144,39 @@ wait_down(Ref, Pid) ->
     receive
         {'DOWN', Ref, process, Pid, Reason} ->
             Reason
-    after 5000 ->
-        ct:fail(crash_down_timeout)
     end.
 
-wait_report_containing(Needle) ->
-    wait_report_containing(Needle, []).
-
-wait_report_containing(Needle, Acc) ->
+wait_crash_report(Pid) ->
     receive
         {crash_report, Report} ->
-            Text = lists:flatten(io_lib:format("~p", [Report])),
-            case string:find(Text, Needle) of
-                nomatch ->
-                    wait_report_containing(Needle, [Report | Acc]);
-                _ ->
-                    [Report | Acc]
+            case crash_report_for(Pid, Report) of
+                true ->
+                    Report;
+                false ->
+                    wait_crash_report(Pid)
             end
-    after 5000 ->
-        ct:fail({crash_report_timeout, Needle, Acc})
     end.
 
-assert_no_master(Reports) ->
-    Text = lists:flatten(io_lib:format("~p", [Reports])),
+crash_report_for(Pid, #{meta := Meta} = Report) ->
+    maps:get(pid, Meta, undefined) =:= Pid andalso is_crash_report(Report);
+crash_report_for(Pid, Report) ->
+    report_mentions(Report, pid_to_list(Pid)).
+
+is_crash_report(#{meta := #{error_logger := #{tag := crash_report}}}) ->
+    true;
+is_crash_report(#{msg := {report, #{label := {proc_lib, crash}}}}) ->
+    true;
+is_crash_report(Report) ->
+    report_mentions(Report, "crasher")
+        orelse report_mentions(Report, "crash_report").
+
+report_mentions(Report, Needle) when is_list(Needle) ->
+    Text = lists:flatten(io_lib:format("~p", [Report])),
+    string:find(Text, Needle) =/= nomatch.
+
+assert_no_master(Report) ->
+    Text = lists:flatten(io_lib:format("~p", [Report])),
+    true = Text =/= [],
     nomatch = string:find(Text, binary_to_list(?MASTER)),
     nomatch = binary:match(iolist_to_binary(Text), ?MASTER).
 

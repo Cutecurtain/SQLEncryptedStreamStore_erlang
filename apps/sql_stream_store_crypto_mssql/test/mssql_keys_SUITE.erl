@@ -65,12 +65,13 @@ init_per_testcase(_Name, Config) ->
         start_wrapper(Fixture, Config)
     catch
         Class:Reason:Stack ->
-            _ = sql_stream_store_mssql_fixture:stop(Fixture),
+            stop_fixture(Fixture),
+            remove_mssql_container(),
             erlang:raise(Class, Reason, Stack)
     end.
 
 end_per_suite(_Config) ->
-    sql_stream_store_mssql_container:remove_if_used().
+    remove_mssql_container().
 
 end_per_testcase(_Name, Config) ->
     case ?config(store, Config) of
@@ -79,12 +80,25 @@ end_per_testcase(_Name, Config) ->
         Store ->
             sql_stream_store:dispose(Store)
     end,
-    case ?config(fixture, Config) of
-        undefined ->
-            ok;
-        Fixture ->
-            sql_stream_store_mssql_fixture:stop(Fixture)
+    stop_fixture(?config(fixture, Config)),
+    ok.
+
+stop_fixture(undefined) ->
+    ok;
+stop_fixture(Fixture) ->
+    try sql_stream_store_mssql_fixture:stop(Fixture) of
+        _ -> ok
+    catch
+        _:_ -> ok
+    end.
+
+remove_mssql_container() ->
+    try sql_stream_store_mssql_container:remove_if_used() of
+        _ -> ok
+    catch
+        _:_ -> ok
     end,
+    os:cmd("docker rm -f sql-stream-store-tests-mssql >/dev/null 2>&1"),
     ok.
 
 ensure_schema_twice(Config) ->

@@ -13,10 +13,22 @@
 # Postgres, MySQL, and SQL Server need Docker. SQL Server also needs
 # ODBC Driver 18. The SQL Server container is started here first: its
 # own ready loop is 15 seconds, which is not enough for a cold image.
-# The suite removes that container when it finishes.
+# The suite removes that container when it finishes. This script removes
+# every test container on the way out, including when a suite fails or
+# the run is killed.
 set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 cd "$root"
+
+cleanup_containers() {
+    docker rm -f \
+        sql-stream-store-tests-postgres \
+        sql-stream-store-tests-mysql \
+        sql-stream-store-tests-mssql \
+        >/dev/null 2>&1 || true
+}
+trap cleanup_containers EXIT
+trap 'cleanup_containers; exit 130' INT TERM
 
 # Name, port, and password match sql_stream_store_mssql_container.
 warm_mssql() {

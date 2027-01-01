@@ -299,8 +299,16 @@ stop_keys(undefined) ->
     ok;
 stop_keys({keys, _, #{pid := Pid}}) when is_pid(Pid) ->
     true = supervised(Pid),
+    Ref = erlang:monitor(process, Pid),
     ok = stop_pid(Pid),
-    ok = wait_forgotten(Pid, 50),
+    receive
+        {'DOWN', Ref, process, Pid, _} ->
+            ok
+    end,
+    %% The pool handles the same DOWN. A sys call is processed after
+    %% that message, so the child is gone without a sleep.
+    _ = sys:get_status(sql_stream_store_crypto_sqlite_pool),
+    false = supervised(Pid),
     false = is_process_alive(Pid),
     ok;
 stop_keys({keys, _, Pid}) when is_pid(Pid) ->
@@ -321,17 +329,6 @@ stop_pid(Pid) ->
 supervised(Pid) ->
     lists:any(fun({_, Child, _, _}) -> Child =:= Pid end,
         supervisor:which_children(sql_stream_store_crypto_sqlite_pool)).
-
-wait_forgotten(_Pid, 0) ->
-    error(still_supervised);
-wait_forgotten(Pid, N) ->
-    case supervised(Pid) of
-        false ->
-            ok;
-        true ->
-            timer:sleep(10),
-            wait_forgotten(Pid, N - 1)
-    end.
 
 delete_file(undefined) ->
     ok;
